@@ -24,9 +24,8 @@ RetailCore создан для того, чтобы сократить врем�
 
 ## Запуск
 
-**Готовое приложение:** `RetailCore-Setup.exe` позволяет выбрать папку установки,
-добавляет ярлык в меню «Пуск» и регистрирует удаление в настройках Windows. `RetailCore.exe`
-также можно запускать напрямую. Для обоих вариантов Python устанавливать не нужно.
+**Готовое приложение для Windows:** скачайте `RetailCore.exe` и запустите
+двойным кликом. Python и установщик не нужны.
 
 **Из исходников:** двойной клик по `start.bat`. При первом запуске создаётся
 окружение `.venv` и устанавливаются зависимости (несколько минут). Ручной
@@ -38,13 +37,13 @@ RetailCore создан для того, чтобы сократить врем�
 python -m pip install --require-hashes --only-binary=:all: -r requirements-build.txt
 python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=nuitka -r requirements-windows-build.txt
 python tools/fetch_singbox.py
-python tools/build_windows.py --makensis "C:\Program Files (x86)\NSIS\makensis.exe"
+python tools/build_windows.py
 ```
 
-Для сборки используются Python 3.12, Nuitka, MSVC с компонентами C++ и
-NSIS 3. С флагом `--mingw64` Nuitka использует MinGW64. В `dist`
-появятся `RetailCore-Setup.exe` для публикации и `RetailCore.exe` для
-локальной самопроверки. Сборка macOS использует `RetailCore.macos.spec`.
+Для сборки используются Python 3.12, Nuitka и MSVC с компонентами C++.
+С флагом `--mingw64` Nuitka использует MinGW64. Готовый к публикации файл
+появится в `dist\RetailCore.exe` после самопроверки. Сборка macOS
+использует `RetailCore.macos.spec`.
 
 Проверка собранного файла без открытия окна — отчёт пишется в указанный файл:
 
@@ -2060,7 +2059,7 @@ v4, прежняя карточка v3 остаётся запасным спо�
 изменений); журнал — `%APPDATA%\RetailCore\update.log`.
 
 Номер последней версии программа узнаёт без API GitHub: `releases/latest` на
-github.com перенаправляет на тег последнего релиза, а `version.json` и установщик лежат
+github.com перенаправляет на тег последнего релиза, а `version.json` и файлы сборки лежат
 по адресам с этим тегом. У API без токена лимит 60 запросов в час с одного IP, и
 офис за общим адресом (или общий VPN) упирался в него — менеджеры видели «Не удалось
 проверить обновления … status code 403». API остаётся запасным путём, если
@@ -2082,29 +2081,12 @@ github.com перенаправляет на тег последнего рел�
 
 1. В [app/__init__.py](app/__init__.py) поднимите `__version__` (semver:
    `MAJOR.MINOR.PATCH`).
-2. Соберите `RetailCore.exe` и `RetailCore-Setup.exe` по инструкции из раздела «Сборка».
-3. Посчитайте контрольную сумму:
-   ```
-   certutil -hashfile "dist\RetailCore-Setup.exe" SHA256
-   ```
-4. Создайте `version.json` (не путать с `__version__` в коде — это отдельный
-   файл, который публикуется только на GitHub, в репозитории его нет):
-   ```json
-   {
-     "mandatory": false,
-     "sha256": "<хеш из шага 3>",
-     "changelog": ["Что изменилось", "Ещё один пункт"]
-   }
-   ```
-   `mandatory: true` не даёт пропустить версию или отложить обновление —
-   используйте только для критичных исправлений.
-5. На GitHub: **Releases → Draft a new release**, тег `vX.Y.Z` (например,
-   `v2.4.0`, обязательно с `v`), к релизу Windows приложите
-   `RetailCore-Setup.exe` и `version.json`. Заголовок и описание релиза —
-   произвольные, приложение их не читает (текст «Что нового» берётся из
-   `changelog` в `version.json`).
-6. Опубликуйте релиз. Проверьте на тестовой машине со старой версией: при
-   запуске должно появиться уведомление о версии `X.Y.Z`.
+2. Добавьте раздел версии в `CHANGELOG.md` для окна «Что нового».
+3. Отправьте тег `vX.Y.Z` с коммитом этой версии. CI проверит исходники,
+   соберёт `RetailCore.exe` и `RetailCore.dmg`, сформирует `version.json`
+   с обеими контрольными суммами и опубликует три файла на GitHub.
+4. Проверьте на тестовой машине со старой версией, что RetailCore предлагает
+   обновление и запускается после него.
 
 ## Настройки
 

@@ -62,13 +62,15 @@ def test_verify_sha256_empty_expected_skips_check(tmp_path: Path) -> None:
     assert updater.verify_sha256(str(file_path), "")
 
 
-# --- запуск установщика и очистка -------------------------------------------------
+# --- подмена exe и очистка ---------------------------------------------------------
 
-def test_windows_update_opens_installer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    current = tmp_path / "RetailCore.exe"
+def test_windows_update_replaces_exe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app_dir = tmp_path / "Программы RetailCore"
+    app_dir.mkdir()
+    current = app_dir / "RetailCore.exe"
     current.write_bytes("старая версия".encode("utf-8"))
-    setup = tmp_path / "RetailCore-Setup.exe"
-    setup.write_bytes(b"installer")
+    downloaded = tmp_path / "RetailCore.exe"
+    downloaded.write_bytes("новая версия".encode("utf-8"))
 
     captured: dict[str, object] = {}
 
@@ -80,12 +82,32 @@ def test_windows_update_opens_installer(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(updater, "is_macos", lambda: False)
     monkeypatch.setenv("NUITKA_ONEFILE_PARENT", "42")
 
-    updater.apply_update(str(setup), current_path=str(current))
+    updater.apply_update(str(downloaded), current_path=str(current))
 
-    assert current.read_bytes() == "старая версия".encode("utf-8")
-    assert not (tmp_path / "RetailCore.old.exe").exists()
-    assert captured["args"] == [str(setup)]
+    assert current.read_bytes() == downloaded.read_bytes()
+    assert (app_dir / "RetailCore.old.exe").read_text(encoding="utf-8") == "старая версия"
+    assert captured["args"] == [str(current)]
     assert "NUITKA_ONEFILE_PARENT" not in captured["env"]
+    assert captured["env"][updater.RESTART_VARIABLE] == "1"
+
+
+def test_windows_update_restores_exe_if_launch_fails(tmp_path: Path, monkeypatch) -> None:
+    current = tmp_path / "RetailCore.exe"
+    current.write_bytes(b"current")
+    downloaded = tmp_path / "download.exe"
+    downloaded.write_bytes(b"download")
+
+    def fail_launch(*args, **kwargs):
+        raise OSError("launch failed")
+
+    monkeypatch.setattr(updater.subprocess, "Popen", fail_launch)
+    monkeypatch.setattr(updater, "is_macos", lambda: False)
+
+    with pytest.raises(OSError, match="launch failed"):
+        updater.apply_update(str(downloaded), current_path=str(current))
+
+    assert current.read_bytes() == b"current"
+    assert not (tmp_path / "RetailCore.old.exe").exists()
 
 
 def test_child_environment_drops_bootloader_variables() -> None:
@@ -144,7 +166,7 @@ def test_release_asset_per_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     assert updater.release_asset() == "RetailCore.dmg"
 
     monkeypatch.setattr(updater.sys, "platform", "win32")
-    assert updater.release_asset() == "RetailCore-Setup.exe"
+    assert updater.release_asset() == "RetailCore.exe"
 
 
 def test_manifest_hash_per_platform(monkeypatch: pytest.MonkeyPatch) -> None:

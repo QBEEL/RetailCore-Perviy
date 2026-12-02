@@ -1445,6 +1445,54 @@ def test_загрузка_csv_с_кодами_наборов_кин_и_пере�
     assert tab.set_codes_pool == []
 
 
+def test_удаление_одного_кин_сохраняет_вложения_и_остаток_партии(application, world):
+    tab, _, draft_file = world
+    kin2 = SET_RAW.replace("SET001", "SET002")
+    kin3 = SET_RAW.replace("SET001", "SET003")
+    item2 = ITEM1_RAW.replace("ITM001", "ITM002")
+    items = [ITEM1_RAW, item2]
+    assert tab.load_set_codes("\n".join((SET_RAW, kin2, kin3))) == 3
+    assert tab.add_code(ITEM1_RAW) == "added"
+    assert tab.add_code(item2) == "added"
+    assert tab.units_and_problems()[1]
+    assert not tab.set_remove_button.isEnabled()  # Активна вся партия.
+
+    tab.set_pool_box.setCurrentIndex(2)
+    assert tab.set_code == kin2
+    tab._doc_id = "документ-ожидает-проверки"
+    tab._sync()
+    assert not tab.set_remove_button.isEnabled()
+    tab.remove_pool_set_code()
+    assert kin2 in tab.set_codes_pool
+    tab._doc_id = ""
+    tab._sync()
+
+    assert tab.set_remove_button.isEnabled()
+    tab.set_remove_button.click()
+    assert tab.active_set_codes == (SET_RAW, kin3)
+    assert tab.codes == items
+    units, problems = tab.units_and_problems()
+    assert not problems
+    assert [(unit.set_code, unit.item_codes) for unit in units] == [
+        (SET_RAW, (ITEM1_RAW,)),
+        (kin3, (item2,)),
+    ]
+    draft = sets.load_draft(draft_file)
+    assert draft.set_codes_pool == [SET_RAW, kin3]
+    assert draft.item_codes == items
+
+    tab.set_pool_box.setCurrentIndex(1)
+    tab.set_remove_button.click()
+    assert tab.active_set_codes == (kin3,)
+    assert tab.set_pool_widget.isHidden()
+    assert tab.codes == items
+    draft = sets.load_draft(draft_file)
+    assert draft.set_code == kin3
+    assert draft.set_codes_pool == []
+    assert draft.item_codes == items
+    _settle(application)
+
+
 @pytest.mark.parametrize("extension, reader", [("pdf", "pdf_codes"), ("JPG", "image_codes")])
 def test_загрузка_кин_и_вложений_без_csv(application, world, monkeypatch, extension, reader):
     from app.ui.widgets import sets_tab as module

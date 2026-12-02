@@ -32,8 +32,8 @@ from app.ui import update_check  # noqa: E402
 from app.ui.update_check import UpdateChecker  # noqa: E402
 
 NEWER = "99.0.0"
-INSTALLER = b"synthetic installer"
-MANIFEST = {"changelog": ["Новое"], "sha256": hashlib.sha256(INSTALLER).hexdigest(),
+WINDOWS_EXE = b"synthetic executable"
+MANIFEST = {"changelog": ["Новое"], "sha256": hashlib.sha256(WINDOWS_EXE).hexdigest(),
             "mandatory": False}
 
 
@@ -63,8 +63,8 @@ class FakeGithub:
                         self._send(200, b"<html>no redirect</html>")
                 elif self.path == f"/releases/download/v{NEWER}/version.json":
                     self._send(outer.manifest_status, json.dumps(MANIFEST).encode())
-                elif self.path == f"/releases/download/v{NEWER}/RetailCore-Setup.exe":
-                    self._send(200, INSTALLER)
+                elif self.path == f"/releases/download/v{NEWER}/RetailCore.exe":
+                    self._send(200, WINDOWS_EXE)
                 elif self.path == "/api/latest":
                     if outer.api == 200:
                         asset = updater.release_asset()
@@ -152,7 +152,7 @@ def test_version_is_found_without_touching_the_api(application, github) -> None:
     assert "/api/latest" not in github.requests, "лимит API не расходуется"
 
 
-def test_windows_download_verifies_and_returns_installer(application, github, tmp_path, monkeypatch):
+def test_windows_download_verifies_and_returns_exe(application, github, tmp_path, monkeypatch):
     monkeypatch.setattr(updater.sys, "platform", "win32")
     monkeypatch.setattr(update_check.tempfile, "gettempdir", lambda: str(tmp_path))
     checker = UpdateChecker()
@@ -166,9 +166,9 @@ def test_windows_download_verifies_and_returns_installer(application, github, tm
         QApplication.processEvents()
         time.sleep(0.005)
     assert ready
-    installer = Path(ready[0])
-    assert installer.name == "RetailCore-Setup.exe"
-    assert installer.read_bytes() == INSTALLER
+    executable = Path(ready[0])
+    assert executable.name == "RetailCore.exe"
+    assert executable.read_bytes() == WINDOWS_EXE
 
 
 def test_rate_limited_api_does_not_matter_when_redirect_works(application, github) -> None:

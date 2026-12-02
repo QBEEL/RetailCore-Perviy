@@ -26,7 +26,7 @@ _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 # ней же), установка молча срывалась на запуске чужого бинарника, а подмена к
 # тому моменту уже происходила — приложение оставалось сломанным.
 RELEASE_ASSETS = {"darwin": "RetailCore.dmg"}
-DEFAULT_ASSET = "RetailCore-Setup.exe"
+DEFAULT_ASSET = "RetailCore.exe"
 
 
 class ManualInstallRequired(Exception):
@@ -46,7 +46,7 @@ def release_asset() -> str:
 
 
 def manifest_hash(data: dict) -> str:
-    """Контрольная сумма установщика Windows или образа macOS."""
+    """Контрольная сумма исполняемого файла Windows или образа macOS."""
     return str(data.get("sha256_macos" if is_macos() else "sha256", ""))
 
 
@@ -101,12 +101,29 @@ def current_exe_path() -> str:
 
 
 def apply_update(downloaded_path: str, current_path: str | None = None) -> None:
-    """Запускает установщик Windows или устанавливает образ macOS."""
+    """Заменяет приложение скачанной версией и запускает её."""
     if is_macos():
         _install_macos(downloaded_path, current_path)
     else:
-        subprocess.Popen([downloaded_path], env=child_environment(), close_fds=True,
-                          creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        _install_windows(downloaded_path, current_path)
+
+
+def _install_windows(downloaded_path: str, current_path: str | None) -> None:
+    current = Path(current_path or current_exe_path())
+    backup = Path(_old_exe_path(str(current)))
+    # Скачанный файл может находиться на другом диске. Подготовим копию
+    # рядом с приложением, чтобы при замене требовалось только переименование.
+    with tempfile.TemporaryDirectory(prefix="RetailCore-update-", dir=current.parent) as directory:
+        staged = Path(directory) / current.name
+        shutil.copyfile(downloaded_path, staged)
+        os.replace(current, backup)
+        try:
+            os.replace(staged, current)
+            subprocess.Popen([str(current)], env=restart_environment(), close_fds=True,
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        except OSError:
+            os.replace(backup, current)
+            raise
 
 
 def app_bundle(executable: str) -> str:

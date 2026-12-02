@@ -297,9 +297,16 @@ class SetsTab(QWidget):
             self.set_pool_widget, "Следующий КИН", "refresh", self.next_set_code
         )
         self.set_next_button.setToolTip("Переключить на следующий КИН из загруженного CSV")
+        self.set_remove_button = self._button(
+            self.set_pool_widget, "Удалить выбранный КИН", "clear", self.remove_pool_set_code
+        )
+        self.set_remove_button.setToolTip(
+            "Выберите один КИН в списке, чтобы убрать его из черновика партии. Вложения сохранятся."
+        )
         pool_row.addWidget(self.set_pool_label)
         pool_row.addWidget(self.set_pool_box, 1)
         pool_row.addWidget(self.set_next_button)
+        pool_row.addWidget(self.set_remove_button)
         self.set_pool_widget.hide()
 
         self.spec_widget = QWidget(card)
@@ -805,6 +812,24 @@ class SetsTab(QWidget):
         self._sync_set_pool()
         self._refresh_table_statuses()
         return result == "added"
+
+    def remove_pool_set_code(self) -> None:
+        if self._busy or self._pending_submission() or self.batch_mode:
+            return
+        if len(self.set_codes_pool) < 2 or self.set_code not in self.set_codes_pool:
+            return
+
+        remaining = list(self.set_codes_pool)
+        remaining.remove(self.set_code)
+        if sets.key_of(remaining[0]) in self._keys:
+            self._tell("Удалите из вложений код, который также указан как КИН партии.", ToastKind.WARNING)
+            return
+        self.set_codes_pool = remaining if len(remaining) > 1 else []
+        self._use_all_pool = True
+        self.set_set_code(remaining[0], quiet=True)
+        self._sync_set_pool()
+        self._refresh_table_statuses()
+        self._say("added", f"КИН удалён из партии · осталось {len(remaining)}")
 
     def clear_set_code(self) -> None:
         self.set_code = ""
@@ -2365,6 +2390,10 @@ class SetsTab(QWidget):
         self.clear_button.setEnabled((has_set or has_items) and not self._busy and not locked)
         self.forget_button.setEnabled(not self._busy and not locked)
         self.set_clear_button.setEnabled(has_set and not self._busy and not locked)
+        self.set_remove_button.setEnabled(
+            not self.batch_mode and self.set_code in self.set_codes_pool
+            and not self._busy and not locked
+        )
         self.check_button.setEnabled(ready and not self._busy and not locked)
         self.poll_button.setEnabled(has_pending_doc and not self._busy)
         self.file_load_button.setEnabled(not self._busy and not locked)

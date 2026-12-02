@@ -32,12 +32,10 @@ def verify_compilation(report: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--makensis", required=True, type=Path, help="Путь к makensis.exe")
     parser.add_argument("--mingw64", action="store_true", help="Использовать MinGW64 вместо MSVC")
     parser.add_argument("--show-scons", action="store_true", help="Выводить команды компилятора C")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
-    makensis = args.makensis.resolve(strict=True)
     output = args.output_dir.resolve()
     work = ROOT / "build" / "windows-native"
     work.mkdir(parents=True, exist_ok=True)
@@ -83,15 +81,7 @@ def main() -> None:
         if log.is_file():
             print(log.read_text(encoding="utf-8"))
         selftest.check_returncode()
-        setup = stage / "RetailCore-Setup.exe"
-        subprocess.run([
-            str(makensis), "/WX", "/INPUTCHARSET", "UTF8",
-            f"/DRetailCoreVersion={app_version()}",
-            f"/DRetailCoreExe={exe}", f"/DRetailCoreSetup={setup}",
-            str(ROOT / "tools" / "RetailCore.nsi"),
-        ], cwd=ROOT, check=True)
-        for artifact in (exe, setup):
-            artifact.replace(output / artifact.name)
+        exe.replace(output / exe.name)
 
 
 if __name__ == "__main__":
