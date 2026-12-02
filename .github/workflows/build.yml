@@ -147,14 +147,21 @@ jobs:
 
       - name: Create .dmg
         run: |
-          # Создаём DMG с drag-and-drop установкой
-          mkdir -p dmg_content
-          cp -R dist/RetailCore.app dmg_content/
-          ln -s /Applications dmg_content/Applications
+          staging=$(mktemp -d ./dmg_content.XXXXXX)
+          mv dist/RetailCore.app "$staging/"
+          ln -s /Applications "$staging/Applications"
+
+          # Оставляем запас для служебных данных тома и размещения файлов.
+          content_kib=$(du -sk "$staging" | awk '{print $1}')
+          image_kib=$((content_kib + content_kib / 4 + 128 * 1024))
+          echo "DMG content: ${content_kib} KiB; image capacity: ${image_kib} KiB"
+          df -h . "${TMPDIR:-/tmp}"
           hdiutil create -volname "RetailCore" \
-            -srcfolder dmg_content \
+            -srcfolder "$staging" \
+            -fs HFS+ -size "${image_kib}k" \
             -ov -format UDZO \
             dist/RetailCore.dmg
+          hdiutil verify dist/RetailCore.dmg
           echo "DMG: $(ls -lh dist/RetailCore.dmg)"
 
       - name: Upload .app artifact
