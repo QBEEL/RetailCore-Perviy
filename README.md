@@ -35,15 +35,12 @@ RetailCore создан для того, чтобы сократить врем�
 
 ```powershell
 python -m pip install --require-hashes --only-binary=:all: -r requirements-build.txt
-python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=nuitka -r requirements-windows-build.txt
 python tools/fetch_singbox.py
-python tools/build_windows.py
+python -m PyInstaller RetailCore.spec --noconfirm
 ```
 
-Для сборки используются Python 3.12, Nuitka и MSVC с компонентами C++.
-С флагом `--mingw64` Nuitka использует MinGW64. Готовый к публикации файл
-появится в `dist\RetailCore.exe` после самопроверки. Сборка macOS
-использует `RetailCore.macos.spec`.
+Для сборки используются Python 3.12 и PyInstaller. Готовый файл появляется
+в `dist\RetailCore.exe`. Сборка macOS использует `RetailCore.macos.spec`.
 
 Проверка собранного файла без открытия окна — отчёт пишется в указанный файл:
 

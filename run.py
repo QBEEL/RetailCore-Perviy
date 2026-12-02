@@ -51,8 +51,8 @@ def selftest(argv: list[str]) -> int:
     ok &= _check_pdf(report)
     ok &= _check_pdf_labels(report)
     ok &= _check_mail(report)
-    if "__compiled__" in globals():
-        ok &= _check_native_build(report)
+    if sys.platform == "win32" and (getattr(sys, "frozen", False) or "__compiled__" in globals()):
+        ok &= _check_windows_build(report)
 
     report.append("РЕЗУЛЬТАТ: " + ("успешно" if ok else "есть ошибки"))
     text = "\n".join(report)
@@ -69,8 +69,8 @@ def selftest(argv: list[str]) -> int:
     return 0 if ok else 1
 
 
-def _check_native_build(report: list[str]) -> bool:
-    """Проверяет зависимости запуска и пути в нативной onefile-сборке."""
+def _check_windows_build(report: list[str]) -> bool:
+    """Проверяет зависимости запуска и пути в сборке Windows."""
     from app import main  # noqa: F401 — импорты окна и входа должны загрузиться
     from app.core import changelog, updater
     from app.core.vpn import binary
