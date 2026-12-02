@@ -88,6 +88,7 @@ class AppSettings:
     # можно только выбрав его самому. Токен здесь не хранится: он живёт полчаса
     # и всё равно требует обращения к ключу.
     marking_thumbprint: str = ""
+    marking_tutorial_seen: bool = False
     marking_contour: str = "sandbox"
     marking_inn: str = ""
     marking_organisation: str = ""
@@ -327,6 +328,7 @@ class AppSettings:
         self.payment_server = str(data.get("payment_server", self.payment_server))
         self.payment_login = str(data.get("payment_login", ""))
         self.marking_thumbprint = str(data.get("marking_thumbprint", ""))
+        self.marking_tutorial_seen = data.get("marking_tutorial_seen") is True
         # Неизвестное значение читается как песочница: в бою цена ошибки не
         # нулевая, и подставлять его по испорченному файлу настроек нельзя.
         contour = str(data.get("marking_contour", self.marking_contour))
@@ -448,6 +450,7 @@ class AppSettings:
             "payment_server": self.payment_server,
             "payment_login": self.payment_login,
             "marking_thumbprint": self.marking_thumbprint,
+            "marking_tutorial_seen": self.marking_tutorial_seen,
             "marking_contour": self.marking_contour,
             "marking_inn": self.marking_inn,
             "marking_organisation": self.marking_organisation,

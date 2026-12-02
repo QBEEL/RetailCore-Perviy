@@ -33,7 +33,7 @@ from typing import Callable, Sequence
 from uuid import UUID
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -81,6 +81,7 @@ from ..core.marking import introduce as introduce_module
 from ..core.marking import orders as orders_module, service
 from ..core.marking import onec as onec_module
 from ..core.marking import reconcile as reconcile_module, upd as upd_module
+from ..core.marking import return_to_circulation
 from ..core.marking.models import CodeState, same_group
 from ..core.marking.onec import Catalog, LineMatch, MatchKind, OnecProblem
 from ..core.marking.orders import ReleaseMethod
@@ -88,6 +89,7 @@ from ..core.marking.reconcile import Reconciliation, Scan, Verdict
 from ..core.marking.upd import Document, Line, UpdProblem
 from ..core.settings import AppSettings
 from . import icons
+from .resources import asset
 from .tasks import run_task
 from .theme import Metrics, Palette
 from .widgets.common import (
@@ -118,6 +120,7 @@ from .widgets.sale_tab import SaleTab
 from .widgets.sets_tab import SetsTab
 from .widgets.marking_packages import PackagesDialog
 from .widgets.marking_catalog import MarkingCatalogTab
+from .widgets.marking_tutorial import MarkingTutorial
 from .widgets.withdrawal_tab import WithdrawalTab
 
 # Высота таблицы результата, когда её развернули. В свёрнутом виде таблица
@@ -240,6 +243,7 @@ class MarkingPage(QWidget):
         super().__init__(parent)
         self.settings = settings
         self.notify = notify
+        self._tutorial: MarkingTutorial | None = None
         self._certificates: list = []
         # До первого чтения хранилища считаем, что КриптоПро есть: обратное
         # утверждение — вывод, а не догадка, и делать его до проверки нельзя.
@@ -306,6 +310,10 @@ class MarkingPage(QWidget):
             "обязательна и что ещё впереди")
         self.deadlines_button.toggled.connect(self._toggle_deadlines)
         heading.addWidget(self.deadlines_button)
+        tutorial_button = QPushButton("Видеоинструкция", self)
+        tutorial_button.setIcon(icons.icon("run"))
+        tutorial_button.clicked.connect(self.show_tutorial)
+        heading.addWidget(tutorial_button)
         heading.addStretch(1)
         self.identity_badge = Badge("", Palette.TEXT_MUTED, Palette.SURFACE_ALT, self)
         self.identity_badge.setTextInteractionFlags(
@@ -373,6 +381,37 @@ class MarkingPage(QWidget):
         for tabs in (self.tabs, self.order_tabs):
             tabs.currentChanged.connect(lambda _index, tabs=tabs: _fit_to_current(tabs))
             _fit_to_current(tabs)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self.settings.marking_tutorial_seen:
+            QTimer.singleShot(0, self, self._offer_tutorial)
+
+    def _offer_tutorial(self) -> None:
+        if self.isVisible() and not self.settings.marking_tutorial_seen:
+            self.show_tutorial()
+
+    def show_tutorial(self) -> None:
+        if self._tutorial is not None:
+            self._tutorial.activateWindow()
+            return
+        path = asset("marking-tutorial.mp4")
+        if not path.is_file():
+            self.notify("Файл видеоинструкции не найден.", ToastKind.WARNING)
+            return
+        self._tutorial = MarkingTutorial(path, self)
+        self._tutorial.finished.connect(self._tutorial_closed)
+        self._tutorial.open()
+        if not self.settings.marking_tutorial_seen:
+            self.settings.marking_tutorial_seen = True
+            try:
+                self.settings.save()
+            except OSError:
+                self.notify("Не удалось сохранить отметку о видеоинструкции.",
+                            ToastKind.WARNING)
+
+    def _tutorial_closed(self, _result: int) -> None:
+        self._tutorial = None
 
     def _check_tab(self) -> QWidget:
         page = QWidget(self)
@@ -874,6 +913,10 @@ class MarkingPage(QWidget):
         footer = QHBoxLayout()
         self.result_hint = Hint(_RESULT_INTRO, card)
         footer.addWidget(self.result_hint, 1)
+        self.result_return = self._action(
+            card, "Вернуть в оборот…", "refresh", self._return_checked_codes)
+        self.result_return.hide()
+        footer.addWidget(self.result_return)
         self.result_print = self._action(card, "Печать этикеток…", "run",
                                          self.print_selected_codes)
         self.result_print.setToolTip(
@@ -2813,7 +2856,7 @@ class MarkingPage(QWidget):
     # --- проверка -----------------------------------------------------------------
 
     def run_check(self) -> None:
-        if not self.load_codes_button.isEnabled():
+        if self._busy or not self.load_codes_button.isEnabled():
             return
         if not service.signed_in():
             self.notify("Сначала войдите по сертификату", ToastKind.WARNING)
@@ -2895,6 +2938,84 @@ class MarkingPage(QWidget):
             self._technical_card(info)
         elif dialog.action == CodeInfoDialog.PACKAGE:
             self._show_code_package(info.code)
+        elif dialog.action == CodeInfoDialog.RETURN:
+            self._prepare_return((info.code,))
+
+    def _return_checked_codes(self) -> None:
+        self._prepare_return(tuple(info.code for info in self._result))
+
+    def _prepare_return(self, codes: tuple[str, ...]) -> None:
+        if self._busy:
+            return
+        current = service.current()
+        if (not service.signed_in() or not current.inn or not current.thumbprint
+                or current.contour is not self.contour or self._result_contour is not self.contour):
+            self.notify("Войдите по сертификату и проверьте коды в выбранном контуре.",
+                        ToastKind.WARNING)
+            return
+        self._set_busy(True)
+        self.result_hint.setText("Уточняем статусы кодов для возврата…")
+        thumbprint, contour = current.thumbprint, current.contour
+        run_task(
+            return_to_circulation.prepare, codes, current.inn, thumbprint, contour,
+            on_result=lambda result: self._confirm_return(result, thumbprint, contour),
+            on_error=self._return_failed,
+        )
+
+    def _confirm_return(self, result: tuple[list[return_to_circulation.Document], int],
+                        thumbprint: str, contour: Contour) -> None:
+        documents, circulating = result
+        if not documents:
+            self._set_busy(False)
+            self.result_hint.setText("По текущим статусам нет кодов для возврата.")
+            return
+        count = sum(len(document.codes) for document in documents)
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Возврат в оборот")
+        dialog.setText(f"Подписать и отправить документы на возврат {count} кодов?")
+        details = (f"Причина возврата — {return_to_circulation.REASON_TITLE} "
+                   f"({return_to_circulation.REASON}).\n")
+        details += (f"Документов: {len(documents)}. ИНН: {documents[0].inn}. "
+                    f"Контур: {contour.title}.")
+        if circulating:
+            details += f" Уже в обороте и исключено из возврата: {circulating}."
+        dialog.setInformativeText(details)
+        dialog.setDetailedText("\n\n".join(
+            "\n".join((document.group, *document.codes)) for document in documents))
+        send = dialog.addButton("Подписать и отправить", QMessageBox.ButtonRole.AcceptRole)
+        cancel = dialog.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() is not send:
+            self._set_busy(False)
+            self._fill_result()
+            return
+        self.result_hint.setText("Проверяем статусы, подписываем и отправляем возврат…")
+        run_task(return_to_circulation.send, documents, thumbprint, contour,
+                 on_result=self._return_finished, on_error=self._return_failed)
+
+    def _return_finished(self, result: tuple[list[Operation], int]) -> None:
+        operations, skipped = result
+        self._set_busy(False)
+        self.reload_journal()
+        done = sum(operation.size for operation in operations
+                   if operation.status is OperationStatus.DONE)
+        message = f"Возвращено в оборот кодов: {done}."
+        if skipped:
+            message += f" Уже в обороте и исключено из возврата: {skipped}."
+        for operation in operations:
+            if operation.status is not OperationStatus.DONE:
+                document = operation.document_id or operation.product_group
+                message += f" {document}: {operation.status.title}."
+        if any(operation.status is not OperationStatus.DONE for operation in operations):
+            message += " Подробности в журнале операций."
+        self.result_hint.setText(message)
+
+    def _return_failed(self, message: str) -> None:
+        self._set_busy(False)
+        self.reload_journal()
+        self.result_hint.setText("Возврат в оборот прерван. Проверьте журнал операций.")
+        self.notify(message, ToastKind.ERROR)
 
     def _show_code_package(self, code: str) -> None:
         current = service.current()
@@ -3206,6 +3327,9 @@ class MarkingPage(QWidget):
                 if column == 2:
                     cell.setTextAlignment(Qt.AlignmentFlag.AlignRight
                                           | Qt.AlignmentFlag.AlignVCenter)
+                elif column == 4 and operation.kind is OperationKind.RETURN:
+                    details = [text, operation.comment, operation.document_id]
+                    cell.setToolTip("\n".join(filter(None, details)))
                 self.journal.setItem(row, column, cell)
         self._sync_journal_hint()
 
@@ -3752,6 +3876,14 @@ class MarkingPage(QWidget):
         busy = self._busy or self._polling_journal
         self.journal_status_button.setEnabled(
             signed and not busy and service.current().contour is self.contour)
+        current = service.current()
+        return_count = sum(return_to_circulation.eligible(item, current.inn)
+                           for item in self._result) if (
+            signed and current.contour is self.contour and self._result_contour is self.contour
+        ) else 0
+        self.result_return.setVisible(bool(return_count))
+        self.result_return.setEnabled(bool(return_count) and not busy)
+        self.result_return.setText(f"Вернуть в оборот ({return_count})…")
         self.login_button.setEnabled(bool(self.thumbprint) and not busy
                                      and not signed)
         self.logout_button.setEnabled(signed and not busy)

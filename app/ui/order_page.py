@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import Qt, QTimer
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core import order, workbook
+from ..core import invoice_articles, order, workbook
 from ..core.order import OrderLine, OrderSheet, TargetIndex, TargetRow
 from ..core.settings import AppSettings
 from . import icons
@@ -73,7 +74,16 @@ class OrderPage(QWidget):
         root.setContentsMargins(Metrics.PAD + 6, Metrics.PAD + 2, Metrics.PAD + 6, Metrics.PAD)
         root.setSpacing(Metrics.GAP)
 
-        root.addWidget(Title("Перенос заказа", self))
+        heading = QHBoxLayout()
+        heading.addWidget(Title("Перенос заказа", self))
+        heading.addStretch(1)
+        self.articles_button = QPushButton("Артикулы из счёта…", self)
+        self.articles_button.setIcon(icons.icon("export"))
+        self.articles_button.setToolTip(
+            "Извлечь из счёта Excel артикулы, наименования и количество")
+        self.articles_button.clicked.connect(self.export_invoice_articles)
+        heading.addWidget(self.articles_button)
+        root.addLayout(heading)
         root.addWidget(Subtitle(
             "Количества из выгрузки 1С переносятся в бланк заказа поставщика. "
             "Соответствие ищется по артикулу, затем по штрихкоду. Если в книге "
@@ -578,6 +588,40 @@ class OrderPage(QWidget):
         self.table.model_.set_terms(text.casefold().replace("ё", "е").split())
 
     # --- сохранение -----------------------------------------------------------
+
+    def export_invoice_articles(self) -> None:
+        source, _ = QFileDialog.getOpenFileName(
+            self, "Счёт поставщика", "", "Excel (*.xlsx *.xlsm *.xls)")
+        if not source:
+            return
+        invoice = Path(source)
+        suggested = invoice_articles.result_path(invoice, articles_only=True)
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить артикулы из счёта", str(suggested), "Excel (*.xlsx)")
+        if not filename:
+            return
+        destination = Path(filename)
+        if destination.suffix and destination.suffix.lower() != ".xlsx":
+            self.notify("Укажите расширение .xlsx для результата.", ToastKind.WARNING)
+            return
+        # Подтверждение замены в диалоге относится к выбранному имени файла.
+        overwrite = destination.suffix.lower() == ".xlsx" and destination.exists()
+        if not destination.suffix:
+            destination = destination.with_suffix(".xlsx")
+        self.articles_button.setEnabled(False)
+        run_task(
+            invoice_articles.prepare, invoice, destination, articles_only=True, overwrite=overwrite,
+            on_result=lambda result: self._on_articles_saved(result[0], destination.name),
+            on_error=self._on_articles_failed,
+        )
+
+    def _on_articles_saved(self, count: int, filename: str) -> None:
+        self.articles_button.setEnabled(True)
+        self.notify(f"Сохранено позиций: {count}. Файл: {filename}", ToastKind.SUCCESS)
+
+    def _on_articles_failed(self, message: str) -> None:
+        self.articles_button.setEnabled(True)
+        self.notify(f"Не удалось извлечь артикулы: {message}", ToastKind.ERROR)
 
     def save(self) -> None:
         if not self.lines or self.target is None:

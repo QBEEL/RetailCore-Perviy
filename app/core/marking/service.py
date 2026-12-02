@@ -359,10 +359,11 @@ def check(
         return []
 
     known = store.known_checks(prepared, where, db_path) if use_cache else {}
-    # Ответ, сохранённый до того, как стали разбирать РД, о документах ничего
-    # не знает. Такой код спрашивается заново — один раз, дальше он в кэше с РД.
+    # Старые записи перепроверяем, если в них ещё нет данных о РД или
+    # причины выбытия для кода, выведенного из оборота.
     known = {code: item for code, item in known.items()
-             if item.permits is not None or not item.found}
+             if (item.permits is not None or not item.found)
+             and (item.state is not CodeState.RETIRED or item.withdraw_reason is not None)}
     missing = [code for code in prepared if code not in known]
     fetched: dict[str, CodeInfo] = {}
     total = len(missing)
@@ -502,6 +503,8 @@ def _info(row: dict) -> CodeInfo:
             merged, ("emissionType", "releaseMethodType", "emission_type", "release_method")
         ).strip().upper(),
         children=children,
+        withdraw_reason=_first(merged, ("withdrawReason",)).strip().upper(),
+        status_ex=_first(merged, ("statusEx", "statusExt")).strip().upper(),
         raw=row,
     )
     error = _first(row, ("errorMessage", "error_message", "error"))
@@ -628,6 +631,7 @@ def can_refresh(operation: Operation) -> bool:
     return (operation.status.pending
             and operation.kind in (
                 OperationKind.WITHDRAWAL,
+                OperationKind.RETURN,
                 OperationKind.REMARK,
                 OperationKind.AGGREGATION,
                 OperationKind.REAGGREGATION,

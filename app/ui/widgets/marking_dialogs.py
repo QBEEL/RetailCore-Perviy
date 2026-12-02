@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from ...core.marking import CodeInfo, Organisation, PermitState
 from ...core.marking.catalog import technical_card_blocked
+from ...core.marking.return_to_circulation import eligible
 from .. import icons
 from ..theme import Metrics, Palette
 from .common import Hint, SectionTitle
@@ -275,6 +276,7 @@ class CodeInfoDialog(QDialog):
     PRINT = "print"
     REMARK = "remark"
     WITHDRAW = "withdraw"
+    RETURN = "return"
     TECHNICAL_CARD = "technical_card"
     PACKAGE = "package"
 
@@ -347,17 +349,23 @@ class CodeInfoDialog(QDialog):
         self.remark_button = self._action_button(
             "Перемаркировка…", "refresh", self.REMARK,
             "" if info.gtin else "Код не разобран: неизвестен товар")
-        self.withdraw_button = self._action_button(
-            "Вывод из оборота…", "trash", self.WITHDRAW,
-            "" if info.state.sellable else
-            "Код не в обороте: выводить из оборота нечего")
+        if eligible(info, info.our_inn):
+            self.return_button = self._action_button(
+                "Вернуть в оборот…", "refresh", self.RETURN, "")
+            operation_button = self.return_button
+        else:
+            self.withdraw_button = self._action_button(
+                "Вывод из оборота…", "trash", self.WITHDRAW,
+                "" if info.state.sellable else
+                "Код не в обороте: выводить из оборота нечего")
+            operation_button = self.withdraw_button
         technical_card_error = technical_card_blocked(info)
         self.technical_card_button = self._action_button(
             "Техническая карточка…", "order", self.TECHNICAL_CARD,
             technical_card_error)
         actions.addWidget(self.print_button)
         actions.addWidget(self.remark_button)
-        actions.addWidget(self.withdraw_button)
+        actions.addWidget(operation_button)
         actions.addWidget(self.technical_card_button)
         actions.addStretch(1)
         close = QPushButton("Закрыть", self)

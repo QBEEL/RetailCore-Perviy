@@ -245,6 +245,46 @@ def _settle(application) -> None:
         application.processEvents()
 
 
+def test_video_is_offered_on_first_open_and_can_be_replayed(application, tmp_path):
+    from PySide6.QtWidgets import QPushButton, QStackedWidget, QWidget
+
+    from app.ui.marking_page import MarkingPage
+
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text("{}", encoding="utf-8")
+    stack = QStackedWidget()
+    other = QWidget()
+    stack.addWidget(other)
+    page = MarkingPage(AppSettings.load(str(settings_path)), lambda *_: None)
+    stack.addWidget(page)
+    stack.show()
+    try:
+        application.processEvents()
+        assert page._tutorial is None
+
+        stack.setCurrentWidget(page)
+        application.processEvents()
+        tutorial = page._tutorial
+        assert tutorial is not None and tutorial.isVisible()
+        tutorial.reject()
+
+        reloaded = AppSettings.load(str(settings_path))
+        assert reloaded.marking_tutorial_seen
+        page.settings = reloaded
+        stack.setCurrentWidget(other)
+        stack.setCurrentWidget(page)
+        application.processEvents()
+        assert page._tutorial is None
+
+        replay = next(button for button in page.findChildren(QPushButton)
+                      if button.text() == "Видеоинструкция")
+        replay.click()
+        assert page._tutorial is not None and page._tutorial.isVisible()
+        page._tutorial.reject()
+    finally:
+        stack.close()
+
+
 def _info(code: str, **kwargs) -> CodeInfo:
     item = CodeInfo(code=code, found=True, valid=True,
                     state=CodeState.INTRODUCED, our_inn="2536000000",
@@ -840,6 +880,34 @@ def test_результат_раскладывается_по_колонкам(a
     assert page.tile_circulation._value.text() == "1"
     assert page.tile_elsewhere._value.text() == "1"
     assert page.result.item(1, 2).text() == "Выведен из оборота"
+
+
+def test_проверка_предлагает_возврат_для_кода_выведенного_для_собственных_нужд(
+    application, tmp_path, stub, monkeypatch,
+):
+    from app.ui.widgets.marking_dialogs import CodeInfoDialog
+
+    _, state = stub
+    state["signed"] = True
+    retired = _info(OTHER, state=CodeState.RETIRED, withdraw_reason="USE_OWN",
+                    product_group="perfumery")
+    state["answer"] = [_info(PERFUME), retired]
+    page = _page(application, tmp_path)
+    page.codes_edit.setPlainText(f"{PERFUME}\n{OTHER}")
+    page._reparse()
+    page.run_check()
+    _settle(application)
+
+    assert not page.result_return.isHidden()
+    assert page.result_return.text() == "Вернуть в оборот (1)…"
+    requested = []
+    monkeypatch.setattr(page, "_prepare_return", requested.append)
+    page.result_return.click()
+    assert requested == [(PERFUME, OTHER)]
+
+    dialog = CodeInfoDialog(retired)
+    dialog.return_button.click()
+    assert dialog.action == CodeInfoDialog.RETURN
 
 
 def test_чужой_код_помечен(application, tmp_path, stub):

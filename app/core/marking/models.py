@@ -107,6 +107,7 @@ class OperationKind(str, Enum):
     ACCEPT = "accept"
     SHIP = "ship"
     WITHDRAWAL = "withdrawal"
+    RETURN = "return"
     REMARK = "remark"
     AGGREGATION = "aggregation"
     REAGGREGATION = "reaggregation"
@@ -137,6 +138,7 @@ KIND_TITLES: dict[OperationKind, str] = {
     OperationKind.ACCEPT: "Приёмка",
     OperationKind.SHIP: "Отгрузка",
     OperationKind.WITHDRAWAL: "Вывод из оборота",
+    OperationKind.RETURN: "Возврат в оборот",
     OperationKind.REMARK: "Перемаркировка",
     OperationKind.AGGREGATION: "Формирование набора",
     OperationKind.REAGGREGATION: "Изъятие кодов из упаковки",
@@ -409,6 +411,8 @@ class CodeInfo:
     package_type: str = ""
     emission_type: str = ""
     children: tuple[str, ...] = ()
+    withdraw_reason: str | None = None
+    status_ex: str = ""
 
     @property
     def parent_code(self) -> str:

@@ -112,7 +112,18 @@ def create(operation: Operation, path: str | None = None) -> Operation:
     operation.created_at = operation.created_at or datetime.now()
     operation.author = operation.author or _author()
     with connect(path) as connection:
-        if operation.kind in (OperationKind.REAGGREGATION, OperationKind.DISAGGREGATION):
+        if operation.kind is OperationKind.RETURN:
+            connection.execute("BEGIN IMMEDIATE")
+            wanted = set(operation.codes)
+            waiting = connection.execute(
+                "SELECT codes FROM operation WHERE kind = ? AND contour = ?"
+                " AND status IN ('sending', 'sent')",
+                (operation.kind.value, operation.contour.value),
+            )
+            if any(wanted.intersection(row["codes"].splitlines()) for row in waiting):
+                raise ValueError("По части кодов уже есть незавершённый возврат. "
+                                 "Проверьте его статус в журнале.")
+        elif operation.kind in (OperationKind.REAGGREGATION, OperationKind.DISAGGREGATION):
             # Один незавершённый документ на упаковку в каждом контуре,
             # даже если во втором окне выбрали другой список вложений.
             connection.execute("BEGIN IMMEDIATE")
@@ -333,6 +344,7 @@ def remember_checks(items: Sequence[CodeInfo], contour: Contour,
 def _permits_text(item: CodeInfo) -> str:
     if item.permits is None and not (
         item.product_group or item.package_type or item.emission_type or item.children
+        or item.withdraw_reason is not None or item.status_ex
     ):
         return ""
     payload: dict[str, object] = {}
@@ -349,15 +361,19 @@ def _permits_text(item: CodeInfo) -> str:
         payload["emission_type"] = item.emission_type
     if item.children:
         payload["children"] = list(item.children)
+    if item.withdraw_reason is not None:
+        payload["withdraw_reason"] = item.withdraw_reason
+    if item.status_ex:
+        payload["status_ex"] = item.status_ex
     return json.dumps(payload, ensure_ascii=False)
 
 
 def _permits_from(text: str) -> tuple[
-    list[PermitDoc] | None, str, str, str, str, tuple[str, ...]
+    list[PermitDoc] | None, str, str, str, str, tuple[str, ...], str | None, str
 ]:
     """Обратно из базы. Испорченная запись — «не спрашивали», а не «нет РД»."""
     if not text:
-        return None, "", "", "", "", ()
+        return None, "", "", "", "", (), None, ""
     try:
         data = json.loads(text)
         docs: list[PermitDoc] | None = None
@@ -381,9 +397,11 @@ def _permits_from(text: str) -> tuple[
             str(data.get("package_type") or ""),
             str(data.get("emission_type") or ""),
             children,
+            str(data["withdraw_reason"] or "") if "withdraw_reason" in data else None,
+            str(data.get("status_ex") or ""),
         )
     except (ValueError, AttributeError, TypeError):
-        return None, "", "", "", "", ()
+        return None, "", "", "", "", (), None, ""
 
 
 def known_checks(codes: Sequence[str], contour: Contour,
@@ -414,6 +432,8 @@ def known_checks(codes: Sequence[str], contour: Contour,
                     package_type,
                     emission_type,
                     children,
+                    withdraw_reason,
+                    status_ex,
                 ) = _permits_from(row["permits"] or "")
                 result[row["code"]] = CodeInfo(
                     code=row["code"],
@@ -431,6 +451,8 @@ def known_checks(codes: Sequence[str], contour: Contour,
                     package_type=package_type,
                     emission_type=emission_type,
                     children=children,
+                    withdraw_reason=withdraw_reason,
+                    status_ex=status_ex,
                 )
     return result
 
