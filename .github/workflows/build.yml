@@ -227,6 +227,8 @@ jobs:
                   print(f"::error::{key} не совпадает с {name}")
                   sys.exit(1)
               print(f"{key} сходится с {name}")
+          notes = "\n".join(f"- {line}" for line in manifest["changelog"])
+          pathlib.Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
           PY
 
       # Старый адрес: версии до 3.9.1 ищут обновления в этом репозитории, пока
@@ -236,8 +238,7 @@ jobs:
         with:
           name: RetailCore ${{ steps.version.outputs.tag }}
           generate_release_notes: true
-          body: |
-            Windows. Скачайте и запустите RetailCore.exe. При ручном обновлении закройте RetailCore и замените прежний файл.
+          body_path: release-notes.md
           files: |
             artifacts/RetailCore.exe
             artifacts/RetailCore.dmg
@@ -254,10 +255,7 @@ jobs:
           token: ${{ secrets.RELEASES_TOKEN }}
           tag_name: ${{ steps.version.outputs.tag }}
           name: RetailCore ${{ steps.version.outputs.tag }}
-          body: |
-            RetailCore ${{ steps.version.outputs.tag }}
-
-            Windows. Скачайте и запустите RetailCore.exe. При ручном обновлении закройте RetailCore и замените прежний файл.
+          body_path: release-notes.md
           files: |
             artifacts/RetailCore.exe
             artifacts/RetailCore.dmg

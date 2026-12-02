@@ -14,6 +14,12 @@ def test_bundled_changelog_describes_current_version() -> None:
     assert changelog.bundled(__version__)
 
 
+def test_bundled_changelog_has_no_encoding_replacements() -> None:
+    for release in changelog.bundled_releases():
+        for line in release.lines:
+            assert "???" not in line and "\ufffd" not in line, (release.version, line)
+
+
 def test_upgrade_is_shown_once_and_not_on_first_install() -> None:
     assert changelog.is_upgrade("3.4.0", "3.4.1")
     assert not changelog.is_upgrade("3.4.1", "3.4.1")
