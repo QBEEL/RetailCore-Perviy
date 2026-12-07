@@ -51,7 +51,7 @@ def save(items: Sequence[CodeInfo], destination: str) -> str:
             # а код маркировки бывает похож на формулу.
             cell.number_format = "@"
             workbook_module.as_text(cell)
-            cell.alignment = Alignment(vertical="top", wrap_text=column in (3, 8, 9))
+            cell.alignment = Alignment(vertical="top", wrap_text=column in (3, 7, 8, 9))
             if remarks:
                 cell.fill = TROUBLE_FILL
 

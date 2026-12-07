@@ -17,6 +17,7 @@ from . import codes as codes_module
 from . import application, crypto, introduce, issue, orders as orders_module, session, store, suz, transport
 from .models import (
     BATCH_SIZE,
+    SET_PACKAGE_TYPES,
     CodeInfo,
     CodeState,
     Contour,
@@ -485,6 +486,12 @@ def _info(row: dict) -> CodeInfo:
         tuple(str(item).strip() for item in raw_children if str(item).strip())
         if isinstance(raw_children, list) else ()
     )
+    package_type = _first(
+        merged, ("packageType", "cisType", "packType", "generalPackageType", "package_type")
+    ).strip().upper()
+    general_package_type = _first(merged, ("generalPackageType",)).strip().upper()
+    if general_package_type in SET_PACKAGE_TYPES:
+        package_type = general_package_type
     item = CodeInfo(
         code=_first(merged, ("requestedCis", "cis", "code", "km")),
         gtin=_first(merged, ("gtin", "productGtin")) or parsed.gtin,
@@ -496,9 +503,7 @@ def _info(row: dict) -> CodeInfo:
         product_group=_first(
             merged, ("productGroup", "pg", "product_group")
         ).strip().lower(),
-        package_type=_first(
-            merged, ("packageType", "cisType", "packType", "generalPackageType", "package_type")
-        ).strip().upper(),
+        package_type=package_type,
         emission_type=_first(
             merged, ("emissionType", "releaseMethodType", "emission_type", "release_method")
         ).strip().upper(),

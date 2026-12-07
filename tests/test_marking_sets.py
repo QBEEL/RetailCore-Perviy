@@ -1025,8 +1025,10 @@ def test_действие_с_упаковкой_из_окна_проверки(a
     _settle(application)
     dialog = check_dialog.findChild(PackagesDialog)
     assert dialog.isVisible()
-    for text in (package, parent.product_name, ITEM1_KI, ITEM2_KI):
-        assert text in dialog.details.toPlainText()
+    assert dialog.package_code.text() == package
+    assert dialog.product.text() == parent.product_name
+    table = dialog.contents_table.model()
+    assert [table.index(row, 1).data() for row in range(table.rowCount())] == [ITEM1_KI, ITEM2_KI]
     assert not submitted
 
     if kind == "BOX":

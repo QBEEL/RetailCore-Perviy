@@ -251,6 +251,9 @@ def parse_state(value: Any) -> CodeState:
     return _STATE_ALIASES.get(str(value or "").strip().lower(), CodeState.UNKNOWN)
 
 
+SET_PACKAGE_TYPES = frozenset({"SET", "PRODUCT_SET", "LEVEL1"})
+
+
 class PermitState(str, Enum):
     """Что с разрешительной документацией (РД) кода: декларацией, сертификатом.
 
@@ -269,6 +272,7 @@ class PermitState(str, Enum):
     INVALID = "invalid"
     MISSING = "missing"
     EXEMPT = "exempt"
+    SET_CONTENTS = "set_contents"
     # Сведений нет: ответ получен до того, как РД стали разбирать, или код не
     # найден. Это не «РД нет» — это «не спрашивали».
     UNKNOWN = "unknown"
@@ -280,7 +284,8 @@ class PermitState(str, Enum):
     @property
     def troubled(self) -> bool:
         """Повод разбираться до приёмки: 1С такой код, скорее всего, не примет."""
-        return self not in (PermitState.VALID, PermitState.EXEMPT, PermitState.UNKNOWN)
+        return self not in (PermitState.VALID, PermitState.EXEMPT, PermitState.UNKNOWN,
+                            PermitState.SET_CONTENTS)
 
     @property
     def remark(self) -> str:
@@ -302,6 +307,7 @@ PERMIT_STATE_TITLES: dict[PermitState, str] = {
     PermitState.INVALID: "Недействителен",
     PermitState.MISSING: "Нет",
     PermitState.EXEMPT: "Не требуется",
+    PermitState.SET_CONTENTS: "НАБОР — проверьте наличие ДС у товаров в составе",
     PermitState.UNKNOWN: "—",
 }
 
@@ -429,6 +435,8 @@ class CodeInfo:
 
     @property
     def permit_state(self) -> PermitState:
+        if self.found and self.package_type in SET_PACKAGE_TYPES:
+            return PermitState.SET_CONTENTS
         if self.permits is None:
             return PermitState.UNKNOWN
         if not self.permits:

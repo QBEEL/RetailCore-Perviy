@@ -388,9 +388,22 @@ class CodeInfoDialog(QDialog):
         return button
 
 
+def permit_color(info: CodeInfo) -> str:
+    state = info.permit_state
+    if state is PermitState.VALID:
+        return Palette.SUCCESS
+    if state in (PermitState.MISSING, PermitState.INVALID):
+        return Palette.DANGER
+    if state.troubled or state is PermitState.SET_CONTENTS:
+        return Palette.WARNING
+    return ""
+
+
 def permits_text(info: CodeInfo) -> str:
     """Разрешительные документы кода одним текстом: для карточки и подсказки."""
     state = info.permit_state
+    if state is PermitState.SET_CONTENTS:
+        return "\n".join([state.title, *(doc.title for doc in info.permits or [])])
     if state is PermitState.UNKNOWN:
         return "сведения не получены — проверьте код заново"
     if state is PermitState.EXEMPT:

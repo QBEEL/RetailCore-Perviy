@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.marking import introduce, reaggregation, service, store
+from app.core.marking import introduce, reaggregation, service, store, transport
 from app.core.marking.models import CodeInfo, CodeState, Contour, OperationKind, OperationStatus
 
 BOX = "TEST-BOX-01"
@@ -102,13 +102,31 @@ def test_check_exact_sends_parent_without_normalizing(monkeypatch):
 
 def test_locate_uses_current_parent_and_ignores_a_previous_link(fresh):
     fresh[BOX] = replace(fresh[BOX], package_type="SET", product_name="Тестовый набор")
-    groups, packages, unknown = reaggregation.locate((ITEM,), INN, "test", CONTOUR)
-    assert groups == {BOX: [ITEM]}
-    assert packages[BOX].children == (ITEM, LEFT)
-    assert not unknown
+    result = reaggregation.locate((ITEM,), INN, "test", CONTOUR)
+    assert result.linked == {BOX: [ITEM]}
+    assert result.packages[BOX].children == (ITEM, LEFT)
+    assert result.contents == {code: fresh[code] for code in (ITEM, LEFT)}
+    assert not result.unconfirmed
 
     fresh[ITEM] = replace(fresh[ITEM], raw={})
-    assert reaggregation.locate((ITEM,), INN, "test", CONTOUR) == ({}, {}, ())
+    assert reaggregation.locate((ITEM,), INN, "test", CONTOUR) == reaggregation.PackageLocation(
+        {}, {}, {}, ())
+
+
+def test_locate_keeps_verified_composition_when_contents_lookup_fails(fresh, monkeypatch):
+    def ask(codes, contour):
+        assert contour is CONTOUR
+        if LEFT in codes:
+            raise transport.Offline("Нет связи с ЧЗ")
+        return [fresh[code] for code in codes]
+
+    monkeypatch.setattr(service, "check_exact", ask)
+    result = reaggregation.locate((ITEM,), INN, "test", CONTOUR)
+
+    assert result.linked == {BOX: [ITEM]}
+    assert result.packages[BOX].children == (ITEM, LEFT)
+    assert result.contents == {ITEM: fresh[ITEM]}
+    assert result.contents_error == "Нет связи с ЧЗ"
 
 
 def test_disband_is_signed_once_and_pending_status_is_refreshed(fresh, monkeypatch):

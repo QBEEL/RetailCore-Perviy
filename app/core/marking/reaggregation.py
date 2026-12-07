@@ -8,7 +8,8 @@ from typing import Iterable
 
 from . import crypto, introduce, service, store, transport
 from .models import (
-    BATCH_SIZE, CodeInfo, CodeState, Contour, Operation, OperationKind, OperationStatus, same_group,
+    BATCH_SIZE, SET_PACKAGE_TYPES, CodeInfo, CodeState, Contour, Operation, OperationKind,
+    OperationStatus, same_group,
 )
 
 DOCUMENT_TYPE = "REAGGREGATION_DOCUMENT"
@@ -40,22 +41,44 @@ def is_set(info: CodeInfo) -> bool:
     return package_type(info) in ("SET", "PRODUCT_SET")
 
 
-def locate(codes: tuple[str, ...], inn: str, thumbprint: str, contour: Contour
-           ) -> tuple[dict[str, list[str]], dict[str, CodeInfo], tuple[str, ...]]:
-    """Возвращает текущие привязки кодов и сведения об их упаковках из ЧЗ."""
+@dataclass(frozen=True, slots=True)
+class PackageLocation:
+    linked: dict[str, list[str]]
+    packages: dict[str, CodeInfo]
+    contents: dict[str, CodeInfo]
+    unconfirmed: tuple[str, ...]
+    contents_error: str = ""
+
+
+def locate(codes: tuple[str, ...], inn: str, thumbprint: str, contour: Contour) -> PackageLocation:
+    """Запрашивает актуальные упаковки и сведения о каждом коде в их составе."""
     _check_session(inn, thumbprint, contour)
     items = {item.code: item for item in service.check_exact(codes, contour)}
     groups = blocked_items(items.values())
     for item in items.values():
-        if item.found and item.valid and is_set(item) and item.children:
+        if item.found and item.valid and package_type(item) in SET_PACKAGE_TYPES:
             groups.setdefault(item.code, [])
     packages = {code: items[code] for code in groups if code in items}
     if missing := tuple(code for code in groups if code not in packages):
         packages.update((item.code, item) for item in service.check_exact(missing, contour))
-    _check_session(inn, thumbprint, contour)
     unconfirmed = tuple(code for code in codes
                         if code not in items or not items[code].found or not items[code].valid)
-    return groups, packages, unconfirmed
+    children = dict.fromkeys(code for package in packages.values()
+                             if package.found and package.valid for code in package.children)
+    known = items | packages
+    contents = {code: known[code] for code in children if code in known}
+    missing = tuple(code for code in children if code not in contents)
+    contents_error = ""
+    for start in range(0, len(missing), BATCH_SIZE):
+        _check_session(inn, thumbprint, contour)
+        try:
+            batch = service.check_exact(missing[start:start + BATCH_SIZE], contour)
+        except transport.MarkingError as error:
+            contents_error = str(error)
+            break
+        contents.update((item.code, item) for item in batch)
+    _check_session(inn, thumbprint, contour)
+    return PackageLocation(groups, packages, contents, unconfirmed, contents_error)
 
 
 @dataclass(frozen=True, slots=True)

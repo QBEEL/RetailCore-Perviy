@@ -645,6 +645,24 @@ def test_valid_declaration_is_fine():
     assert item.permits[0].number.endswith("00001/25")
 
 
+@pytest.mark.parametrize("package", [
+    {"packageType": "SET"},
+    {"cisType": "PRODUCT_SET"},
+    {"packType": "LEVEL1"},
+    {"packageType": "UNIT", "generalPackageType": "SET"},
+])
+def test_set_requires_checking_permits_of_its_contents(package, tmp_path):
+    item = service._parse_check(_answer(**package), ["к-1"])[0]
+    db_path = str(tmp_path / "marking.sqlite")
+    store.remember_checks([item], Contour.SANDBOX, db_path)
+    cached = store.known_checks([item.code], Contour.SANDBOX, db_path)[item.code]
+
+    for result in (item, cached):
+        assert result.permit_state is PermitState.SET_CONTENTS
+        assert not result.permit_state.troubled
+        assert not result.remarks
+
+
 def test_code_is_judged_by_its_best_document():
     """У кода бывает десяток деклараций, и одной истёкшей среди них мало."""
     item = service._parse_check(

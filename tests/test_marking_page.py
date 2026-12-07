@@ -984,6 +984,38 @@ def test_отбор_без_РД_оставляет_только_их_даже_с
     assert page.result_export.isEnabled()
 
 
+def test_РД_набора_предлагает_проверить_состав(application, tmp_path, stub, monkeypatch):
+    from openpyxl import load_workbook
+
+    from app.ui import marking_page
+
+    target = tmp_path / "набор.xlsx"
+    monkeypatch.setattr(marking_page.QFileDialog, "getSaveFileName",
+                        staticmethod(lambda *_a, **_k: (str(target), "")))
+    page = _page(application, tmp_path)
+    page._show_result([_info("set-code", package_type="SET", permits=[],
+                             children=("unit-code",))])
+
+    assert page.tile_permits._value.text() == "0"
+    assert "1С не примет" not in page.result_hint.text()
+    page.permits_box.setChecked(True)
+    assert page.result.rowCount() == 0
+    page.permits_box.setChecked(False)
+    page.problems_box.setChecked(True)
+    assert page.result.rowCount() == 1
+    cell = page.result.item(0, 4)
+    message = "НАБОР — проверьте наличие ДС у товаров в составе"
+    assert cell.text() == cell.toolTip() == message
+
+    page.export_result()
+    _settle(application)
+    with target.open("rb") as handle:
+        book = load_workbook(handle)
+        assert book.active["G2"].value == message
+        assert book.active["G2"].alignment.wrap_text
+        book.close()
+
+
 def test_отбор_замечаний_возвращает_автоширину_колонок(application, tmp_path, stub):
     """Пока таблица заполняется, ширина закреплена (иначе окно виснет на сотнях
     кодов), а после — снова по содержимому."""
@@ -1124,8 +1156,59 @@ def test_карточка_кода_заново_проверяет_родите�
     _settle(application)
     dialog = page.findChild(PackagesDialog)
     assert requests == [((KI,), page.contour)]
-    assert "нет родительской упаковки" in dialog.details.toPlainText()
+    assert "нет родительской упаковки" in dialog.message.text()
     assert dialog.action.isHidden()
+    dialog.close_button.click()
+
+
+@pytest.mark.parametrize("package_type", ["SET", "LEVEL1"])
+def test_из_карточки_набора_видны_товары_и_статусы_РД(
+        application, tmp_path, stub, monkeypatch, package_type):
+    from app.core.marking import PermitDoc
+    from app.ui import marking_page
+    from app.ui.widgets.marking_packages import PackagesDialog
+
+    class ChoosePackage(marking_page.CodeInfoDialog):
+        def exec(self):
+            self.package_button.click()
+
+    _, state = stub
+    state["signed"] = True
+    state["session"].thumbprint = "test"
+    monkeypatch.setattr(marking_page, "CodeInfoDialog", ChoosePackage)
+    children = ("код-с-ДС", "код-без-ДС", "код-без-ответа")
+    package = _info(KI, package_type=package_type, product_group="perfumery",
+                    product_name="Подарочный набор", children=children)
+    requests = []
+
+    def check_exact(codes, contour):
+        requests.append((tuple(codes), contour))
+        if tuple(codes) == (KI,):
+            return [package]
+        return [_info(children[0], product_name="Крем", permits=[PermitDoc(status_group=1)]),
+                _info(children[1], product_name="Гель", permits=[])]
+
+    monkeypatch.setattr(marking_page.service, "check_exact", check_exact)
+    page = _page(application, tmp_path)
+    page._show_result([package])
+    page._on_result_activated(0, 0)
+    _settle(application)
+
+    dialog = page.findChild(PackagesDialog)
+    assert requests == [((KI,), page.contour), (children, page.contour)]
+    assert dialog.product.text() == "Подарочный набор"
+    assert dialog.contents_title.text() == "Состав набора · 3"
+    table = dialog.contents_table.model()
+    assert [tuple(table.index(row, col).data() for col in range(3))
+            for row in range(table.rowCount())] == [
+        ("Крем", children[0], "Есть"),
+        ("Гель", children[1], "Нет"),
+        ("Название не получено", children[2], "Сведения не получены"),
+    ]
+    if package_type == "SET":
+        assert dialog.action.text() == "Расформировать набор…"
+    else:
+        assert dialog.action.isHidden()
     dialog.close_button.click()
 
 

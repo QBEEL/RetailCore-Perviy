@@ -113,6 +113,7 @@ from .widgets.marking_dialogs import (
     NomenclatureDialog,
     OrderConfirmDialog,
     OrganisationDialog,
+    permit_color,
     permits_text,
 )
 from .widgets.toast import ToastKind
@@ -2896,10 +2897,11 @@ class MarkingPage(QWidget):
 
     def _troubled(self, item: CodeInfo) -> bool:
         """Код, на котором стоит остановиться: чужой, не в обороте, неизвестный
-        или без действующего разрешительного документа."""
+        или требует проверки разрешительных документов."""
         return (bool(item.problems) or not item.found or not item.state.sellable
                 or (bool(item.owner_inn) and not item.ours)
-                or item.permit_state.troubled)
+                or item.permit_state.troubled
+                or item.permit_state is PermitState.SET_CONTENTS)
 
     def _toggle_result(self) -> None:
         self._toggle_table(self.result, self.result_expand)
@@ -3232,7 +3234,7 @@ class MarkingPage(QWidget):
                     cell.setForeground(QColor(_state_color(item)))
                 elif column == 4:
                     cell.setToolTip(permits_text(item))
-                    if colour := _permit_color(item):
+                    if colour := permit_color(item):
                         cell.setForeground(QColor(colour))
                 self.result.setItem(row, column, cell)
         for column in _RESULT_FIT_COLUMNS:
@@ -4178,14 +4180,3 @@ def _state_color(item: CodeInfo) -> str:
     if item.state.sellable:
         return Palette.SUCCESS
     return Palette.WARNING
-
-
-def _permit_color(item: CodeInfo) -> str:
-    state = item.permit_state
-    if state is PermitState.VALID:
-        return Palette.SUCCESS
-    if state in (PermitState.MISSING, PermitState.INVALID):
-        return Palette.DANGER
-    if state.troubled:
-        return Palette.WARNING
-    return ""
