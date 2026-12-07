@@ -109,12 +109,13 @@ class VpnManager:
         with self._lock:
             self._stop_locked()
             state = _read_state()
-            if state and int(state.get("pid", 0)) != os.getpid() and _pid_alive(int(state.get("pid", 0))):
+            if state and _other_owner_alive(state):
                 raise VpnError("Туннель уже включён в другом окне RetailCore.")
             if state:
                 # Остаток аварийно завершённого запуска: настройки возвращаются
                 # раньше, чем снимается новый снимок, иначе «прежним» стал бы наш же прокси.
                 self._restore_from(state)
+            owner_started_at = _process_started_at(os.getpid())
             try:
                 exe = binary.ensure_installed()
             except binary.BinaryMissing as error:
@@ -149,6 +150,7 @@ class VpnManager:
                 # действиями, следующий старт всё равно найдёт, что вернуть.
                 _write_state({
                     "pid": os.getpid(),
+                    "owner_started_at": owner_started_at,
                     "server": server,
                     "previous": sysproxy.encode_snapshot(previous),
                 })
@@ -196,10 +198,9 @@ class VpnManager:
             state = _read_state()
             if not state:
                 return False
-            pid = int(state.get("pid", 0))
-            if pid == os.getpid() and self._process is not None:
+            if state.get("pid") == os.getpid() and self._process is not None:
                 return False
-            if pid != os.getpid() and _pid_alive(pid):
+            if _other_owner_alive(state):
                 return False
             self._restore_from(state)
             return True
@@ -229,7 +230,7 @@ class VpnManager:
     def _stop_locked(self) -> None:
         self._kill_process()
         state = _read_state()
-        if state and int(state.get("pid", 0)) == os.getpid():
+        if state and state.get("pid") == os.getpid():
             self._restore_from(state)
         self._server = ""
 
@@ -269,9 +270,28 @@ def _read_state() -> dict | None:
     try:
         with open(_state_path(), encoding="utf-8") as handle:
             data = json.load(handle)
+            if not isinstance(data, dict):
+                return None
+            if data.get("owner_started_at") is None:
+                data["saved_at"] = os.fstat(handle.fileno()).st_mtime
     except (OSError, json.JSONDecodeError):
         return None
-    return data if isinstance(data, dict) else None
+    return data
+
+
+def _other_owner_alive(state: dict) -> bool:
+    pid = state.get("pid")
+    if not isinstance(pid, int) or pid == os.getpid():
+        return False
+    started_at = _process_started_at(pid)
+    if started_at is None:
+        return False
+    owner_started_at = state.get("owner_started_at")
+    if owner_started_at is not None:
+        return started_at == owner_started_at
+    # В старых файлах есть только PID. Если процесс запущен после записи
+    # файла, Windows успела выдать ему PID завершившегося владельца.
+    return started_at <= state["saved_at"]
 
 
 def _write_state(state: dict) -> None:
@@ -322,20 +342,26 @@ def _log_tail(path: str, limit: int = 400) -> str:
     return " ".join(text.split())[-limit:]
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0 or sys.platform != "win32":
-        return False
-    import ctypes
+def _process_started_at(pid: int) -> float | None:
+    if not 0 < pid <= 0xFFFFFFFF or sys.platform != "win32":
+        return None
+    import pywintypes
+    import win32api
+    import win32con
+    import win32event
+    import win32process
 
-    synchronize, wait_timeout = 0x00100000, 0x102
-    kernel32 = ctypes.windll.kernel32
-    handle = kernel32.OpenProcess(synchronize, False, pid)
-    if not handle:
-        return False
     try:
-        return kernel32.WaitForSingleObject(handle, 0) == wait_timeout
-    finally:
-        kernel32.CloseHandle(handle)
+        access = win32con.SYNCHRONIZE | win32con.PROCESS_QUERY_LIMITED_INFORMATION
+        handle = win32api.OpenProcess(access, False, pid)
+        try:
+            if win32event.WaitForSingleObject(handle, 0) == win32event.WAIT_TIMEOUT:
+                return win32process.GetProcessTimes(handle)["CreationTime"].timestamp()
+        finally:
+            win32api.CloseHandle(handle)
+    except pywintypes.error:
+        pass
+    return None
 
 
 def _bind_to_job(process: subprocess.Popen, job):

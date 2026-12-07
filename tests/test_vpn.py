@@ -322,10 +322,15 @@ def test_выбранный_человеком_прокси_не_затирае�
 
 
 @windows_only
-def test_чужое_живое_окно_туннель_не_отбирается(registry):
+@pytest.mark.parametrize("legacy_state", [False, True])
+def test_чужое_живое_окно_туннель_не_отбирается(registry, legacy_state):
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        manager._write_state({"pid": other.pid, "server": "127.0.0.1:1", "previous": {}})
+        state = {"pid": other.pid, "server": "127.0.0.1:1", "previous": {}}
+        if not legacy_state:
+            state["owner_started_at"] = manager._process_started_at(other.pid)
+            assert state["owner_started_at"] is not None
+        manager._write_state(state)
         vpn = VpnManager(registry)
 
         assert vpn.recover() is False
@@ -334,6 +339,39 @@ def test_чужое_живое_окно_туннель_не_отбирается
         assert Path(manager._state_path()).is_file()
     finally:
         other.kill()
+        other.wait(5)
+
+
+@windows_only
+@pytest.mark.parametrize("action", ["recover", "start"])
+@pytest.mark.parametrize("legacy_state", [False, True])
+def test_повторно_выданный_pid_не_мешает_вернуть_прокси(registry, monkeypatch, action, legacy_state):
+    before = registry.snapshot()
+    registry.enable("127.0.0.1:1")
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        state = {"pid": other.pid, "server": "127.0.0.1:1",
+                 "previous": sysproxy.encode_snapshot(before)}
+        # Файл остался от процесса, который жил до запуска `other`.
+        old_time = 1_600_000_000
+        if not legacy_state:
+            state["owner_started_at"] = old_time
+        manager._write_state(state)
+        if legacy_state:
+            os.utime(manager._state_path(), (old_time, old_time))
+        vpn = VpnManager(registry)
+
+        if action == "recover":
+            assert vpn.recover() is True
+        else:
+            monkeypatch.setattr(binary, "bundled_path", lambda: None)
+            with pytest.raises(VpnError, match="sing-box"):
+                vpn.start(parse(PLAIN_LINK))
+        assert registry.snapshot() == before
+        assert not Path(manager._state_path()).exists()
+    finally:
+        other.kill()
+        other.wait(5)
 
 
 @windows_only
