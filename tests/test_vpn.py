@@ -327,10 +327,15 @@ def test_чужое_живое_окно_туннель_не_отбирается
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
         state = {"pid": other.pid, "server": "127.0.0.1:1", "previous": {}}
+        started_at = manager._process_started_at(other.pid)
+        assert started_at is not None
         if not legacy_state:
-            state["owner_started_at"] = manager._process_started_at(other.pid)
-            assert state["owner_started_at"] is not None
+            state["owner_started_at"] = started_at
         manager._write_state(state)
+        if legacy_state:
+            # Имитируем метку файла, округлённую файловой системой вниз.
+            rounded_mtime = started_at - 1
+            os.utime(manager._state_path(), (rounded_mtime, rounded_mtime))
         vpn = VpnManager(registry)
 
         assert vpn.recover() is False

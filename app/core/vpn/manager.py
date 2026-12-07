@@ -31,6 +31,7 @@ STATE_FILE = os.path.join("vpn", "state.json")
 LINK_FILE = os.path.join("vpn", "link.txt")
 SUBSCRIPTION_FILE = os.path.join("vpn", "subscription.txt")
 START_TIMEOUT = 8.0
+_LEGACY_MTIME_TOLERANCE = 2.0
 _CREATE_NO_WINDOW = 0x08000000
 
 
@@ -289,9 +290,9 @@ def _other_owner_alive(state: dict) -> bool:
     owner_started_at = state.get("owner_started_at")
     if owner_started_at is not None:
         return started_at == owner_started_at
-    # В старых файлах есть только PID. Если процесс запущен после записи
-    # файла, Windows успела выдать ему PID завершившегося владельца.
-    return started_at <= state["saved_at"]
+    # В старых файлах есть только PID. Файловая система может округлить
+    # метку записи вниз, поэтому учитываем точность метки до двух секунд.
+    return started_at <= state["saved_at"] + _LEGACY_MTIME_TOLERANCE
 
 
 def _write_state(state: dict) -> None:
