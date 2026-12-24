@@ -81,7 +81,7 @@ from ..core.marking import introduce as introduce_module
 from ..core.marking import orders as orders_module, service
 from ..core.marking import onec as onec_module
 from ..core.marking import reconcile as reconcile_module, upd as upd_module
-from ..core.marking import reaggregation, return_to_circulation
+from ..core.marking import disband_approval, reaggregation, return_to_circulation
 from ..core.marking.models import CodeState, same_group
 from ..core.marking.onec import Catalog, LineMatch, MatchKind, OnecProblem
 from ..core.marking.orders import ReleaseMethod
@@ -921,7 +921,7 @@ class MarkingPage(QWidget):
         self.result_disband = self._action(
             card, "Расформировать наборы…", "unlink", self._disband_checked_sets)
         self.result_disband.setToolTip(
-            "Расформировать подходящие наборы из всех результатов проверки")
+            "Выделите нужные наборы в таблице через Ctrl+щелчок или Shift+щелчок")
         self.result_disband.hide()
         footer.addWidget(self.result_disband)
         self.result_print = self._action(card, "Печать этикеток…", "run",
@@ -931,6 +931,7 @@ class MarkingPage(QWidget):
             "затем откройте печать этикеток")
         self.result_print.setEnabled(False)
         self.result.itemSelectionChanged.connect(self._sync_result_print)
+        self.result.itemSelectionChanged.connect(self._sync_result_disband)
         footer.addWidget(self.result_print, 0, Qt.AlignmentFlag.AlignVCenter)
         body.addLayout(footer)
         return card
@@ -3026,7 +3027,9 @@ class MarkingPage(QWidget):
         self.notify(message, ToastKind.ERROR)
 
     def _checked_set_codes(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(item.code for item in self._result
+        rows = sorted(index.row() for index in self.result.selectionModel().selectedRows())
+        selected = (self._shown[row] for row in rows if 0 <= row < len(self._shown))
+        return tuple(dict.fromkeys(item.code for item in selected
                                   if item.code and item.found and item.valid
                                   and reaggregation.is_set(item)))
 
@@ -3034,7 +3037,7 @@ class MarkingPage(QWidget):
         if self._busy or not self.result_disband.isEnabled():
             return
         codes = self._checked_set_codes()
-        if len(codes) < 2:
+        if not codes:
             return
         current = service.current()
         inn, thumbprint, contour = current.inn, current.thumbprint, current.contour
@@ -3056,6 +3059,7 @@ class MarkingPage(QWidget):
         dialog.setWindowTitle("Расформирование наборов")
         dialog.setText(f"Освободить все вложения в наборах ({len(ready)})?")
         note = f"ИНН {inn} · {contour.title} · Документов: {len(ready)}."
+        note += " Для отправки требуется одобрение администратора в RetailCore."
         if skipped:
             note += f" Пропущено наборов: {len(skipped)}."
         dialog.setInformativeText(note)
@@ -3063,7 +3067,7 @@ class MarkingPage(QWidget):
                    for info in ready]
         details.extend(f"{code} · Пропущен. {reason}" for code, reason in skipped.items())
         dialog.setDetailedText("\n".join(details))
-        send = dialog.addButton("Подписать и отправить", QMessageBox.ButtonRole.AcceptRole)
+        send = dialog.addButton("Продолжить", QMessageBox.ButtonRole.AcceptRole)
         cancel = dialog.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(cancel)
         dialog.exec()
@@ -3073,17 +3077,20 @@ class MarkingPage(QWidget):
             return
         self.result_hint.setText(f"Расформирование наборов… 0 из {len(ready)}")
         run_task(
-            reaggregation.disband_many, ready, inn, thumbprint, contour,
+            disband_approval.send_many, ready, inn, thumbprint, contour,
             on_result=lambda result: self._disband_sets_finished(result, skipped),
             on_error=self._disband_sets_failed,
             on_progress=lambda done, total: self.result_hint.setText(
                 f"Расформирование наборов… {done} из {total}"),
         )
 
-    def _disband_sets_finished(self, result: tuple[list[Operation], dict[str, str]],
+    def _disband_sets_finished(self, result: tuple[list[Operation], dict[str, str]] | None,
                                skipped: dict[str, str]) -> None:
-        operations, errors = result
         self._set_busy(False)
+        if result is None:
+            self.result_hint.setText(disband_approval.WAITING)
+            return
+        operations, errors = result
         self.reload_journal()
         done = sum(operation.status is OperationStatus.DONE for operation in operations)
         pending = sum(operation.status.pending for operation in operations)
@@ -3199,6 +3206,18 @@ class MarkingPage(QWidget):
         count = len(self.result.selectionModel().selectedRows())
         self.result_print.setEnabled(bool(count) and not self._busy)
         self.result_print.setText(f"Печать этикеток ({count})…" if count else "Печать этикеток…")
+
+    def _sync_result_disband(self) -> None:
+        current = service.current()
+        available = (service.signed_in() and current.inn and current.thumbprint
+                     and current.contour is self.contour and self._result_contour is self.contour)
+        visible = available and any(item.found and item.valid and reaggregation.is_set(item)
+                                    for item in self._shown)
+        count = len(self._checked_set_codes()) if visible else 0
+        self.result_disband.setVisible(bool(visible))
+        self.result_disband.setEnabled(bool(count) and not (self._busy or self._polling_journal))
+        self.result_disband.setText(
+            f"Расформировать выбранные ({count})…" if count else "Расформировать выбранные…")
 
     def print_selected_codes(self) -> None:
         if self._busy:
@@ -3332,6 +3351,7 @@ class MarkingPage(QWidget):
             head.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.result.setUpdatesEnabled(True)
         self._sync_result_print()
+        self._sync_result_disband()
         if not self._result:
             self.result_hint.setText(_RESULT_INTRO)
             return
@@ -3976,13 +3996,6 @@ class MarkingPage(QWidget):
         self.result_return.setVisible(bool(return_count))
         self.result_return.setEnabled(bool(return_count) and not busy)
         self.result_return.setText(f"Вернуть в оборот ({return_count})…")
-        set_count = len(self._checked_set_codes()) if (
-            signed and current.inn and current.thumbprint
-            and current.contour is self.contour and self._result_contour is self.contour
-        ) else 0
-        self.result_disband.setVisible(set_count > 1)
-        self.result_disband.setEnabled(set_count > 1 and not busy)
-        self.result_disband.setText(f"Расформировать наборы ({set_count})…")
         self.login_button.setEnabled(bool(self.thumbprint) and not busy
                                      and not signed)
         self.logout_button.setEnabled(signed and not busy)
@@ -3996,6 +4009,7 @@ class MarkingPage(QWidget):
         self.save_codes_button.setEnabled(bool(self._batch.valid) and not importing_codes)
         self.clear_codes_button.setEnabled(not importing_codes)
         self._sync_result_print()
+        self._sync_result_disband()
         # Проверка связи с СУЗ входа по сертификату не требует: это другая
         # система и другой способ представиться.
         self.suz_check_button.setEnabled(not self._busy)

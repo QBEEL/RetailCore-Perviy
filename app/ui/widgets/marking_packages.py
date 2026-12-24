@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QLabel, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
-from ...core.marking import reaggregation
+from ...core.marking import disband_approval, reaggregation
 from ...core.marking.models import (
     SET_PACKAGE_TYPES, CodeInfo, Contour, Operation, OperationStatus, PermitState,
 )
@@ -257,12 +257,14 @@ class PackagesDialog(QDialog):
             return
         package = self.chooser.currentData()
         info = self._location.packages[package]
-        if reaggregation.is_set(info):
-            task = reaggregation.disband
+        is_set = reaggregation.is_set(info)
+        if is_set:
+            task = disband_approval.send_one
             codes = tuple(self._location.linked[package])
             args = (package, codes, info)
             title = "Расформировать набор"
             effect = f"Будут освобождены все вложения ({len(info.children)})."
+            effect += "\nДля отправки требуется одобрение администратора в RetailCore."
         else:
             task = reaggregation.send
             codes = tuple(item.text() for item in self.selection.selectedItems())
@@ -275,7 +277,8 @@ class PackagesDialog(QDialog):
         confirm.setTextFormat(Qt.TextFormat.PlainText)
         confirm.setText(f"{package}\n{effect}\n\nИНН {self.inn} · {self.contour.title}")
         confirm.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
-        confirm.button(QMessageBox.StandardButton.Yes).setText("Подписать и отправить")
+        confirm.button(QMessageBox.StandardButton.Yes).setText(
+            "Продолжить" if is_set else "Подписать и отправить")
         confirm.setDefaultButton(QMessageBox.StandardButton.Cancel)
         if confirm.exec() != QMessageBox.StandardButton.Yes:
             return
@@ -284,7 +287,12 @@ class PackagesDialog(QDialog):
         run_task(task, *args, self.inn, self.thumbprint, self.contour,
                  on_result=self._submitted, on_error=self._submit_failed)
 
-    def _submitted(self, operation: Operation) -> None:
+    def _submitted(self, operation: Operation | None) -> None:
+        if operation is None:
+            self._set_busy(False)
+            self._show_package()
+            self.message.setText(disband_approval.WAITING)
+            return
         if operation.status is OperationStatus.DONE:
             result = "ЧЗ подтвердил операцию. Повторите проверку кодов для обновления сведений."
         elif operation.status.pending:

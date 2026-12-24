@@ -16,6 +16,7 @@ from .routers import (
     claims,
     covers,
     dds,
+    disband,
     files,
     imports,
     maintenance,
@@ -61,6 +62,7 @@ app.include_router(claims.router)
 app.include_router(claim_brands.router)
 app.include_router(covers.router)
 app.include_router(dds.router)
+app.include_router(disband.router)
 app.include_router(recipients.router)
 app.include_router(imports.router)
 app.include_router(maintenance.router)

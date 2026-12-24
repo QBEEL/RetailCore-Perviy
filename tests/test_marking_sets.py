@@ -986,7 +986,7 @@ def test_окно_проверки_кодов_показывает_ожидан�
 @pytest.mark.parametrize("kind", ["BOX", "SET"])
 def test_действие_с_упаковкой_из_окна_проверки(application, world, monkeypatch, kind):
     from PySide6.QtWidgets import QMessageBox
-    from app.ui.widgets.marking_packages import PackagesDialog
+    from app.ui.widgets.marking_packages import PackagesDialog, disband_approval
     from app.ui.widgets import sets_tab as module
 
     tab, state, _ = world
@@ -1017,6 +1017,7 @@ def test_действие_с_упаковкой_из_окна_проверки(a
 
     monkeypatch.setattr(module.reaggregation, "send", send)
     monkeypatch.setattr(module.reaggregation, "disband", disband)
+    monkeypatch.setattr(disband_approval, "authorize", lambda *_: True)
     tab.check_button.click()
     _settle(application)
     check_dialog = tab.findChild(module._SetCheckDialog)

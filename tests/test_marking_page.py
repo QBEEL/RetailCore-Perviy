@@ -1212,9 +1212,10 @@ def test_из_карточки_набора_видны_товары_и_стат�
     dialog.close_button.click()
 
 
-@pytest.mark.parametrize("confirm", [False, True])
+@pytest.mark.parametrize("confirm,approved", [(False, False), (True, False), (True, True)])
 def test_расформирование_набора_из_результатов_работает_пакетно(
-        application, tmp_path, stub, monkeypatch, confirm):
+        application, tmp_path, stub, monkeypatch, confirm, approved):
+    from PySide6.QtCore import QItemSelectionModel
     from app.ui import marking_page
 
     _, state = stub
@@ -1251,30 +1252,40 @@ def test_расформирование_набора_из_результатов
     box = marking_page.QMessageBox
     monkeypatch.setattr(marking_page.service, "check_exact", check_exact)
     monkeypatch.setattr(marking_page.reaggregation, "disband", disband)
+    def authorize(ready, inn, contour):
+        assert ready == [first, second]
+        return approved
+    monkeypatch.setattr(marking_page.disband_approval, "authorize", authorize)
     monkeypatch.setattr(box, "exec", exec_dialog)
     monkeypatch.setattr(box, "clickedButton", lambda dialog: next(
         button for button in dialog.buttons()
-        if button.text() == ("Подписать и отправить" if confirm else "Отмена")
+        if button.text() == ("Продолжить" if confirm else "Отмена")
     ))
 
     page = _page(application, tmp_path)
-    page._show_result([first])
-    assert page.result_disband.isHidden()
-    page._show_result([first, second, foreign, first, unit])
+    extra = _info("UNSELECTED-SET", package_type="SET")
+    page._show_result([extra, first, second, foreign, first, unit])
     assert not page.result_disband.isHidden()
-    assert page.result_disband.text() == "Расформировать наборы (3)…"
+    assert not page.result_disband.isEnabled()
+    selection = page.result.selectionModel()
+    for row in (1, 2, 3, 5):
+        selection.select(page.result.model().index(row, 0),
+                         QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+    assert page.result_disband.text() == "Расформировать выбранные (3)…"
     page.result_disband.click()
     assert not page.result_disband.isEnabled()
     _settle(application)
 
     assert requests == [((first.code, second.code, foreign.code), Contour.SANDBOX)]
-    assert len(dialogs) == (2 if confirm else 1)
+    assert len(dialogs) == (2 if approved else 1)
     assert "наборах (2)" in dialogs[0][1]
     assert f"{foreign.code} · Пропущен" in dialogs[0][2]
-    assert sent == ([first.code, second.code] if confirm else [])
-    if confirm:
+    assert sent == ([first.code, second.code] if approved else [])
+    if approved:
         assert "Расформировано: 1 · Ожидают результата: 1" in dialogs[1][1]
         assert f"doc-{second.code}" in dialogs[1][2]
+    elif confirm:
+        assert "ждёт подтверждения" in page.result_hint.text()
     assert page.result_disband.isEnabled()
 
 

@@ -66,7 +66,7 @@ def test_empty_database_reaches_current_schema_and_seeds(database):
     _, connection = database
     applied = migrate(connection)
     assert applied == [item.name for item in migrations.load(DB)]
-    assert len(applied) == 21
+    assert len(applied) == 22
     with connection.cursor() as cursor:
         migrations.check_current(cursor)
     assert connection.execute("SELECT count(*) AS n FROM claim_brand").fetchone()["n"] > 600
@@ -77,6 +77,64 @@ def test_empty_database_reaches_current_schema_and_seeds(database):
     # Последняя миграция должна разрешить излишек и сохранить код маркировки.
     connection.execute("INSERT INTO claim(kind,applicant_id,mark_code) VALUES ('surplus',%s,'mark')",
                        (user_id,))
+
+
+def test_disband_approval_is_bound_to_requester_batch_and_single_use(database, monkeypatch):
+    from contextlib import contextmanager
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("API_SECRET", "test-disband-approval-secret-never-used-in-production")
+    dsn, connection = database
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    from server.api.app.routers import disband
+    from server.api.app import security
+
+    migrate(connection)
+    users = []
+    for login, admin in (("operator", False), ("reviewer", True), ("other", False)):
+        row = connection.execute(
+            "INSERT INTO app_user(login, password_hash, is_admin) VALUES (%s, 'hash', %s)"
+            " RETURNING id", (login, admin)).fetchone()
+        users.append(security.User(row["id"], login, "", admin, frozenset()))
+
+    @contextmanager
+    def cursor():
+        with connection.transaction(), connection.cursor() as handle:
+            yield handle
+
+    monkeypatch.setattr(disband.db, "cursor", cursor)
+    api = FastAPI()
+    api.include_router(disband.router)
+    actor = users[0]
+    api.dependency_overrides[security.current_user] = lambda: actor
+    path = "/api/marking/disband"
+    body = {"inn": "1234567890", "contour": "sandbox", "codes": ["SET-B", "SET-A"],
+            "composition": "a" * 64}
+    with TestClient(api) as client:
+        entry = client.post(path, json=body).json()
+        assert entry["state"] == "pending"
+        assert client.post(path, json=body).json() == entry
+        review, use = (f'{path}/{entry["id"]}/{action}' for action in ("decision", "use"))
+        assert client.get(path).status_code == 403
+        assert client.post(review, json={"state": "approved"}).status_code == 403
+        assert client.post(use, json=body).status_code == 409
+
+        actor = users[1]
+        assert client.get(path).json()[0]["codes"] == ["SET-A", "SET-B"]
+        own = client.post(path, json=body).json()["id"]
+        assert client.post(f"{path}/{own}/decision", json={"state": "approved"}).status_code == 409
+        assert client.post(review, json={"state": "approved"}).json()["state"] == "approved"
+        for actor in (users[1], users[2]):
+            assert client.post(use, json=body).status_code == 409
+
+        actor = users[0]
+        assert client.post(use, json=body | {"codes": ["SET-A"]}).status_code == 409
+        assert client.post(use, json=body | {"contour": "production"}).status_code == 409
+        assert client.post(use, json=body | {"composition": "b" * 64}).status_code == 409
+        assert client.post(use, json=body).json()["state"] == "used"
+        assert client.post(use, json=body).status_code == 409
 
 
 def test_repeat_preserves_data_and_migration_timestamps(database):
@@ -140,7 +198,7 @@ def test_old_shell_history_is_adopted_without_replaying_sql(database):
 
 def test_failed_file_rolls_back_sql_and_history_then_can_resume(database, db_files):
     _, connection = database
-    failed = db_files / "migrations" / "022_failure.sql"
+    failed = db_files / "migrations" / "023_failure.sql"
     failed.write_text("CREATE TABLE migration_probe(id INT); SELECT 1/0;", encoding="utf-8")
     with pytest.raises(psycopg.errors.DivisionByZero):
         migrate(connection, db_files)
@@ -156,7 +214,7 @@ def test_changed_applied_file_is_rejected_before_pending_sql(database, db_files)
     migrate(connection, db_files)
     changed = db_files / "migrations" / "020_claim_marking.sql"
     changed.write_text(changed.read_text(encoding="utf-8") + "\n-- changed\n", encoding="utf-8")
-    (db_files / "migrations" / "022_pending.sql").write_text("CREATE TABLE should_not_exist(id INT);", encoding="utf-8")
+    (db_files / "migrations" / "023_pending.sql").write_text("CREATE TABLE should_not_exist(id INT);", encoding="utf-8")
     with pytest.raises(migrations.MigrationError, match="020"):
         migrate(connection, db_files)
     assert connection.execute("SELECT to_regclass('should_not_exist') AS t").fetchone()["t"] is None

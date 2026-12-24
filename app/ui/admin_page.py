@@ -29,6 +29,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..core.marking import disband_approval
+from ..core.marking.models import Contour
 from ..core.payments import admin, data, dds, session_store, transport
 from ..core.payments.admin import Account, Cover, Entry, Scope
 from ..core.suppliers import directory
@@ -161,9 +163,76 @@ class AdminPage(QWidget):
         self.tabs.addTab(self._dds_tab(), "Статьи ДДС")
         self.tabs.addTab(self._journal_tab(), "Журнал изменений")
         self.tabs.addTab(self._maintenance_tab(), "Обслуживание")
+        approvals = self._disband_tab()
+        self.tabs.addTab(approvals, "Расформирование наборов")
+        self.tabs.currentChanged.connect(
+            lambda _: self._reload_disband() if self.tabs.currentWidget() is approvals else None)
         root.addWidget(self.tabs, 1)
 
     # --- вкладки --------------------------------------------------------------
+
+    def _disband_tab(self) -> QWidget:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        self.disband_requests = DataTable([
+            Column("Заявка", lambda row: row["id"], 90),
+            Column("Сотрудник", lambda row: row["requester"], 180),
+            Column("ИНН", lambda row: row["inn"], 135),
+            Column("Контур", lambda row: Contour(row["contour"]).title, 140),
+            Column("Наборов", lambda row: len(row["codes"]), 90),
+        ], page)
+        layout.addWidget(self.disband_requests, 1)
+        self.disband_hint = Hint("Заявки действуют 24 часа.", page)
+        layout.addWidget(self.disband_hint)
+        buttons = QHBoxLayout()
+        for title, action in (
+            ("Обновить заявки", self._reload_disband),
+            ("Рассмотреть заявку…", self._review_disband),
+        ):
+            button = QPushButton(title, page)
+            button.clicked.connect(action)
+            buttons.addWidget(button)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+        return page
+
+    def _reload_disband(self) -> None:
+        self.disband_requests.set_items([])
+        if not (transport.session.active and transport.session.is_admin):
+            return
+        self.disband_hint.setText("Загружаем заявки…")
+        run_task(transport.get, disband_approval.PATH,
+                 on_result=self._show_disband_requests, on_error=self.disband_hint.setText)
+
+    def _show_disband_requests(self, rows: list[dict]) -> None:
+        if transport.session.active and transport.session.is_admin:
+            self.disband_requests.set_items(rows)
+            self.disband_hint.setText(f"Ожидают решения: {len(rows)} · Заявки действуют 24 часа.")
+
+    def _review_disband(self) -> None:
+        row = self.disband_requests.current_item()
+        if not row:
+            return
+        if row["own"]:
+            self.disband_hint.setText("Собственную заявку должен рассмотреть другой администратор.")
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Заявка на расформирование")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f'Заявка №{row["id"]} · {row["requester"]} · ИНН {row["inn"]}\n'
+                       f'{Contour(row["contour"]).title} · наборов: {len(row["codes"])}')
+        dialog.setInformativeText("Одобрение разрешит сотруднику расформировать указанные наборы. "
+                                  "Расформирование необратимо.")
+        dialog.setDetailedText("\n".join(row["codes"]))
+        approve = dialog.addButton("Одобрить расформирование", QMessageBox.ButtonRole.AcceptRole)
+        reject = dialog.addButton("Отклонить заявку", QMessageBox.ButtonRole.DestructiveRole)
+        dialog.setDefaultButton(dialog.addButton(QMessageBox.StandardButton.Cancel))
+        dialog.exec()
+        choices = {approve: "approved", reject: "rejected"}
+        if state := choices.get(dialog.clickedButton()):
+            run_task(transport.post, f'{disband_approval.PATH}/{row["id"]}/decision',
+                     {"state": state}, on_result=lambda _: self._reload_disband(),
+                     on_error=self.disband_hint.setText)
 
     def _accounts_tab(self) -> QWidget:
         page = QWidget(self)
@@ -533,6 +602,7 @@ class AdminPage(QWidget):
                        self.wipe_button):
             button.setEnabled(available)
         if not available:
+            self.disband_requests.set_items([])
             self.subtitle.setText("Требуется вход администратором")
             return
 
