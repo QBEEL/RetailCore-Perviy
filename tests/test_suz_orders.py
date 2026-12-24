@@ -330,6 +330,41 @@ def test_оборванная_связь_не_повторяет_заказ(monk
     assert "обновите список" in str(failure.value).lower()
 
 
+def test_перемаркировка_парфюмерии_передаёт_способ_в_атрибутах_заказа(answered):
+    calls, state = answered
+    state["body"] = {"orderId": "remark-order"}
+    request = _request(
+        product_group="perfumery",
+        method=orders.ReleaseMethod.REMARK,
+        lines=[orders.Line(gtin="00334567894339", quantity=1, template_id=9,
+                           producer=" 1234567890 ")],
+    )
+
+    assert orders.create(FULL, request, "ААББ", Contour.SANDBOX) == "remark-order"
+    body = json.loads(calls[0].data)
+    assert body == {
+        "productGroup": "perfumery",
+        "attributes": {"contactPerson": "Иванов Евгений", "releaseMethodType": "REMARK",
+                       "createMethodType": "SELF_MADE"},
+        "products": [{"gtin": "00334567894339", "quantity": 1, "templateId": 9,
+                      "cisType": "UNIT", "serialNumberType": "OPERATOR",
+                      "attributes": {"producer": "1234567890"}}],
+    }
+
+    request.lines[0].producer = ""
+    assert "attributes" not in request.as_json()["products"][0]
+    request.lines[0].producer = "1234"
+    assert any("ИНН владельца" in issue for issue in request.problems)
+
+
+@pytest.mark.parametrize("method", [
+    orders.ReleaseMethod.REMAINS, orders.ReleaseMethod.COMMISSION, orders.ReleaseMethod.REAPPLY,
+])
+def test_недоступный_способ_выпуска_парфюмерии_блокируется(method):
+    request = _request(product_group="perfumery", method=method,
+                       lines=[orders.Line(gtin="04601234567893", quantity=1, template_id=9)])
+    assert any(f"недоступен способ «{method.title}»" in issue for issue in request.problems)
+
 def test_ответ_без_номера_заказа_не_считается_удачей(answered):
     _, state = answered
     state["body"] = {"success": True}

@@ -34,6 +34,7 @@ def application():
 
 def _filled(application, orders=(), certificate=True) -> OrderDialog:
     dialog = OrderDialog(list(orders), certificate, "Иванов Евгений")
+    dialog.method_box.setCurrentIndex(dialog.method_box.findData(ReleaseMethod.REMARK.value))
     dialog.add_line("04601234567893", 500)
     return dialog
 
@@ -219,6 +220,7 @@ def test_контактное_лицо_подставлено_и_обязате�
 
     assert "контактное лицо" in dialog.hint.text()
     dialog.contact_edit.setText("Иванов")
+    dialog.method_box.setCurrentIndex(dialog.method_box.findData(ReleaseMethod.REMARK.value))
     assert dialog.order_button.isEnabled()
 
 
@@ -252,6 +254,24 @@ def test_заказ_кин_парфюмерии_с_производством_г
     assert not dialog.cis_type_box.isEnabled()
     assert dialog.cis_type_box.currentData() == "UNIT"
     assert dialog.payment_box.isEnabled()
+
+
+def test_форма_перемаркировки_парфюмерии_передаёт_инн_владельца(application):
+    dialog = _filled(application)
+    dialog.group_box.setCurrentIndex(dialog.group_box.findData("perfumery"))
+    dialog.method_box.setCurrentIndex(dialog.method_box.findData(ReleaseMethod.REMAINS.value))
+    assert dialog.lines.isColumnHidden(2)
+    assert not dialog.order_button.isEnabled()
+    dialog.method_box.setCurrentIndex(dialog.method_box.findData(ReleaseMethod.REMARK.value))
+    assert not dialog.lines.isColumnHidden(2)
+    assert not dialog.payment_box.isEnabled()
+    dialog.lines.item(0, 2).setText("1234567890")
+
+    assert dialog.order_button.isEnabled()
+    request = dialog.request
+    assert request.as_json()["products"][0]["attributes"] == {"producer": "1234567890"}
+    confirm = OrderConfirmDialog(request, Contour.SANDBOX)
+    assert "ИНН владельца карточки 1234567890" in confirm.findChild(QPlainTextEdit).toPlainText()
 
 
 def test_кнопка_заказа_не_кнопка_по_умолчанию(application):

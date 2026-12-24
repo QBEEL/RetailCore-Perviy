@@ -2171,7 +2171,7 @@ def _request(gtin="04601234567893", quantity=500, *extra):
 
     lines = [Line(gtin=gtin, quantity=quantity, template_id=9)]
     lines += [Line(gtin=g, quantity=q, template_id=9) for g, q in extra]
-    return Request(product_group="perfumery", method=ReleaseMethod.REMAINS,
+    return Request(product_group="perfumery", method=ReleaseMethod.REMARK,
                    contact="Иванов Евгений", lines=lines)
 
 

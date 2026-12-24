@@ -220,9 +220,15 @@ class OrderConfirmDialog(QDialog):
         # сделать с решением, которое нельзя отменить.
         rows = QPlainTextEdit(self)
         rows.setReadOnly(True)
-        rows.setPlainText(chr(10).join(f"{line.gtin} — {line.quantity} шт."
-                                    + (" · Набор (КИН)" if line.cis_type == "SET" else "")
-                                    for line in request.lines))
+        descriptions = []
+        for line in request.lines:
+            text = f"{line.gtin} — {line.quantity} шт."
+            if line.cis_type == "SET":
+                text += " · Набор (КИН)"
+            if request.perfumery_remark_order and line.producer.strip():
+                text += f" · ИНН владельца карточки {line.producer.strip()}"
+            descriptions.append(text)
+        rows.setPlainText("\n".join(descriptions))
         font = rows.font()
         font.setPointSize(font.pointSize() + 2)
         rows.setFont(font)

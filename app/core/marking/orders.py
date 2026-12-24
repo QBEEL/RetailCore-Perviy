@@ -419,6 +419,7 @@ class Line:
     # случай; `SELF_MADE` требует передать номера списком, а придумывать их
     # самим незачем.
     serial_type: str = "OPERATOR"
+    producer: str = ""
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -456,6 +457,11 @@ class Request:
                 and all(line.cis_type == "SET" for line in self.lines))
 
     @property
+    def perfumery_remark_order(self) -> bool:
+        return (same_group(self.product_group, "perfumery")
+                and self.method is ReleaseMethod.REMARK)
+
+    @property
     def problems(self) -> tuple[str, ...]:
         """Что помешает отправке. Проверяется до сети — и до денег.
 
@@ -466,6 +472,11 @@ class Request:
         found: list[str] = []
         if not self.product_group.strip():
             found.append("не выбрана товарная группа")
+        # СУЗ 3.0.38, 5.3.1.1: для парфюмерии эти способы выпуска недоступны.
+        if same_group(self.product_group, "perfumery") and self.method in (
+            ReleaseMethod.REMAINS, ReleaseMethod.COMMISSION, ReleaseMethod.REAPPLY,
+        ):
+            found.append(f"для духов и туалетной воды недоступен способ «{self.method.title}»")
         if not self.contact.strip():
             found.append("не указано контактное лицо")
         if not self.lines:
@@ -479,6 +490,11 @@ class Request:
         codes = [line.gtin.strip() for line in self.lines if line.gtin.strip()]
         if len(codes) != len(set(codes)):
             found.append("одинаковые коды товаров в заказе")
+        if self.perfumery_remark_order and any(
+            (producer := line.producer.strip()) and not re.fullmatch(r"[0-9]{10}|[0-9]{12}", producer)
+            for line in self.lines
+        ):
+            found.append("ИНН владельца карточки товара должен состоять из 10 или 12 цифр")
         if any(int(line.quantity) > MAX_QUANTITY for line in self.lines):
             found.append(
                 f"на один товар можно заказать не больше {MAX_QUANTITY} кодов")
@@ -508,7 +524,7 @@ class Request:
     def as_json(self) -> dict[str, Any]:
         """Тело запроса. Состав и порядок — те же, что у ПРИНТМАРКИ."""
         cosmetics = same_group(self.product_group, "cosmetics")
-        if cosmetics or self.perfumery_set_order:
+        if cosmetics or self.perfumery_set_order or self.perfumery_remark_order:
             # Руководство СУЗ, 4.4.1.1.5 и 4.4.1.1.26: реквизиты в attributes.
             # Для парфюмерии в таблице 17 способ оплаты не указан.
             attributes = {
@@ -518,9 +534,15 @@ class Request:
             }
             if cosmetics:
                 attributes["paymentType"] = int(self.payment_type)
+            products = []
+            for line in self.lines:
+                product = line.as_json()
+                if self.perfumery_remark_order and (producer := line.producer.strip()):
+                    product["attributes"] = {"producer": producer}
+                products.append(product)
             return {
                 "productGroup": "chemistry" if cosmetics else "perfumery",
-                "products": [line.as_json() for line in self.lines],
+                "products": products,
                 "attributes": attributes,
             }
         return {

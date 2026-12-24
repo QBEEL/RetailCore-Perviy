@@ -154,8 +154,13 @@ class OrderDialog(QDialog):
         bar.addWidget(self._button("Убрать", "trash", self.remove_line))
         root.addLayout(bar)
 
-        self.lines = QTableWidget(0, 2, self)
-        self.lines.setHorizontalHeaderLabels(["Код товара (GTIN)", "Количество"])
+        self.lines = QTableWidget(0, 3, self)
+        self.lines.setHorizontalHeaderLabels([
+            "Код товара (GTIN)", "Количество", "ИНН владельца карточки",
+        ])
+        self.lines.horizontalHeaderItem(2).setToolTip(
+            "Укажите ИНН владельца карточки товара для глобального GTIN, "
+            "если доступа к карточке через субаккаунт нет")
         self.lines.verticalHeader().setVisible(False)
         self.lines.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
         self.lines.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -165,9 +170,11 @@ class OrderDialog(QDialog):
         self.lines.setFont(font)
         self.lines.setItemDelegateForColumn(0, _EditorDelegate(False, self.lines))
         self.lines.setItemDelegateForColumn(1, _EditorDelegate(True, self.lines))
+        self.lines.setItemDelegateForColumn(2, _EditorDelegate(False, self.lines))
         head = self.lines.horizontalHeader()
         head.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         head.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        head.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.lines.setColumnWidth(1, 200)
         root.addWidget(self.lines, 1)
         # Ctrl+V в таблице — тот же список, что и кнопка: руки уже на клавиатуре.
@@ -219,11 +226,13 @@ class OrderDialog(QDialog):
         for row in range(self.lines.rowCount()):
             gtin = self.lines.item(row, 0)
             quantity = self.lines.item(row, 1)
+            producer = self.lines.item(row, 2)
             lines.append(orders_module.Line(
                 gtin=gtin.text().strip() if gtin else "",
                 quantity=_number(quantity.text() if quantity else ""),
                 template_id=self._template_id(),
                 cis_type=cis_type,
+                producer=producer.text().strip() if producer else "",
             ))
         return orders_module.Request(
             product_group=str(self.group_box.currentData() or ""),
@@ -324,6 +333,7 @@ class OrderDialog(QDialog):
         cell = QTableWidgetItem(str(quantity))
         cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.lines.setItem(row, 1, cell)
+        self.lines.setItem(row, 2, QTableWidgetItem())
         self.lines.blockSignals(False)
         self._sync_hint()
         if not gtin:
@@ -382,10 +392,12 @@ class OrderDialog(QDialog):
         request = self.request
         perfumery_set = (request.product_group == "perfumery"
                          and self.cis_type_box.currentData() == "SET")
-        self.payment_box.setEnabled(not perfumery_set)
+        suz_payment = perfumery_set or request.perfumery_remark_order
+        self.lines.setColumnHidden(2, not request.perfumery_remark_order)
+        self.payment_box.setEnabled(not suz_payment)
         self.payment_box.setToolTip(
-            "Для заказа КИН парфюмерии условия оплаты определяет СУЗ."
-            if perfumery_set else "")
+            "Условия оплаты этого заказа парфюмерии определяет СУЗ."
+            if suz_payment else "")
         problems = self._problems()
         self.order_button.setEnabled(not problems)
         if problems:

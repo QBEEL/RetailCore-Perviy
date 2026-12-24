@@ -66,7 +66,7 @@ def test_empty_database_reaches_current_schema_and_seeds(database):
     _, connection = database
     applied = migrate(connection)
     assert applied == [item.name for item in migrations.load(DB)]
-    assert len(applied) == 22
+    assert len(applied) == 23
     with connection.cursor() as cursor:
         migrations.check_current(cursor)
     assert connection.execute("SELECT count(*) AS n FROM claim_brand").fetchone()["n"] > 600
@@ -93,7 +93,8 @@ def test_disband_approval_is_bound_to_requester_batch_and_single_use(database, m
 
     migrate(connection)
     users = []
-    for login, admin in (("operator", False), ("reviewer", True), ("other", False)):
+    for login, admin in (("operator", False), ("reviewer", True), ("other", False),
+                         ("e.ivanov", True)):
         row = connection.execute(
             "INSERT INTO app_user(login, password_hash, is_admin) VALUES (%s, 'hash', %s)"
             " RETURNING id", (login, admin)).fetchone()
@@ -124,6 +125,7 @@ def test_disband_approval_is_bound_to_requester_batch_and_single_use(database, m
         actor = users[1]
         assert client.get(path).json()[0]["codes"] == ["SET-A", "SET-B"]
         own = client.post(path, json=body).json()["id"]
+        assert next(row for row in client.get(path).json() if row["id"] == own)["own"]
         assert client.post(f"{path}/{own}/decision", json={"state": "approved"}).status_code == 409
         assert client.post(review, json={"state": "approved"}).json()["state"] == "approved"
         for actor in (users[1], users[2]):
@@ -135,6 +137,15 @@ def test_disband_approval_is_bound_to_requester_batch_and_single_use(database, m
         assert client.post(use, json=body | {"composition": "b" * 64}).status_code == 409
         assert client.post(use, json=body).json()["state"] == "used"
         assert client.post(use, json=body).status_code == 409
+
+        actor = users[3]
+        own = client.post(path, json=body).json()["id"]
+        assert not next(row for row in client.get(path).json() if row["id"] == own)["own"]
+        assert client.post(f"{path}/{own}/decision", json={"state": "approved"}).json()["state"] == "approved"
+        assert connection.execute(
+            "SELECT self_review_override FROM disband_request WHERE id = %s", (own,),
+        ).fetchone()["self_review_override"]
+        assert client.post(f"{path}/{own}/use", json=body).json()["state"] == "used"
 
 
 def test_repeat_preserves_data_and_migration_timestamps(database):
@@ -198,7 +209,7 @@ def test_old_shell_history_is_adopted_without_replaying_sql(database):
 
 def test_failed_file_rolls_back_sql_and_history_then_can_resume(database, db_files):
     _, connection = database
-    failed = db_files / "migrations" / "023_failure.sql"
+    failed = db_files / "migrations" / "024_failure.sql"
     failed.write_text("CREATE TABLE migration_probe(id INT); SELECT 1/0;", encoding="utf-8")
     with pytest.raises(psycopg.errors.DivisionByZero):
         migrate(connection, db_files)
@@ -214,7 +225,7 @@ def test_changed_applied_file_is_rejected_before_pending_sql(database, db_files)
     migrate(connection, db_files)
     changed = db_files / "migrations" / "020_claim_marking.sql"
     changed.write_text(changed.read_text(encoding="utf-8") + "\n-- changed\n", encoding="utf-8")
-    (db_files / "migrations" / "023_pending.sql").write_text("CREATE TABLE should_not_exist(id INT);", encoding="utf-8")
+    (db_files / "migrations" / "024_pending.sql").write_text("CREATE TABLE should_not_exist(id INT);", encoding="utf-8")
     with pytest.raises(migrations.MigrationError, match="020"):
         migrate(connection, db_files)
     assert connection.execute("SELECT to_regclass('should_not_exist') AS t").fetchone()["t"] is None

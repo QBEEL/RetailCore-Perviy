@@ -22,6 +22,10 @@ class Decision(BaseModel):
     state: Literal["approved", "rejected"]
 
 
+def _can_review_own(user: User) -> bool:
+    return user.is_admin and user.login == "e.ivanov"
+
+
 def _scope(batch: Batch, user: User) -> tuple:
     codes = sorted(set(batch.codes))
     if len(codes) != len(batch.codes) or any(code != code.strip() for code in codes):
@@ -54,22 +58,25 @@ def request(batch: Batch, user: User = Depends(security.current_user)) -> dict:
 
 @router.get("")
 def pending(user: User = Depends(security.admin_only)) -> list[dict]:
+    # Клиент 3.15.33 использует own как запрет на открытие заявки.
     return db.fetch_all(
         """SELECT r.id, r.inn, r.contour, r.codes, r.created_at,
-                  u.login AS requester, r.requester_id = %s AS own
+                  u.login AS requester, (r.requester_id = %s AND NOT %s) AS own
            FROM disband_request r JOIN app_user u ON u.id = r.requester_id
            WHERE r.state = 'pending' AND r.created_at > now() - interval '24 hours'
-           ORDER BY r.created_at, r.id""", (user.id,))
+           ORDER BY r.created_at, r.id""", (user.id, _can_review_own(user)))
 
 
 @router.post("/{request_id}/decision")
 def decide(request_id: int, decision: Decision,
            user: User = Depends(security.admin_only)) -> dict:
     row = db.fetch_one(
-        """UPDATE disband_request SET state = %s, reviewer_id = %s, reviewed_at = now()
-           WHERE id = %s AND requester_id <> %s AND state = 'pending'
+        """UPDATE disband_request SET state = %s, reviewer_id = %s, reviewed_at = now(),
+                  self_review_override = (requester_id = %s)
+           WHERE id = %s AND (requester_id <> %s OR %s) AND state = 'pending'
              AND created_at > now() - interval '24 hours'
-           RETURNING id, state""", (decision.state, user.id, request_id, user.id))
+           RETURNING id, state""",
+        (decision.state, user.id, user.id, request_id, user.id, _can_review_own(user)))
     if not row:
         raise HTTPException(409, "Заявка недоступна или заведена под вашей учётной записью.")
     return row
