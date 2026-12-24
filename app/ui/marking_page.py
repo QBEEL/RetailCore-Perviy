@@ -81,7 +81,7 @@ from ..core.marking import introduce as introduce_module
 from ..core.marking import orders as orders_module, service
 from ..core.marking import onec as onec_module
 from ..core.marking import reconcile as reconcile_module, upd as upd_module
-from ..core.marking import return_to_circulation
+from ..core.marking import reaggregation, return_to_circulation
 from ..core.marking.models import CodeState, same_group
 from ..core.marking.onec import Catalog, LineMatch, MatchKind, OnecProblem
 from ..core.marking.orders import ReleaseMethod
@@ -918,6 +918,12 @@ class MarkingPage(QWidget):
             card, "Вернуть в оборот…", "refresh", self._return_checked_codes)
         self.result_return.hide()
         footer.addWidget(self.result_return)
+        self.result_disband = self._action(
+            card, "Расформировать наборы…", "unlink", self._disband_checked_sets)
+        self.result_disband.setToolTip(
+            "Расформировать подходящие наборы из всех результатов проверки")
+        self.result_disband.hide()
+        footer.addWidget(self.result_disband)
         self.result_print = self._action(card, "Печать этикеток…", "run",
                                          self.print_selected_codes)
         self.result_print.setToolTip(
@@ -3019,6 +3025,90 @@ class MarkingPage(QWidget):
         self.result_hint.setText("Возврат в оборот прерван. Проверьте журнал операций.")
         self.notify(message, ToastKind.ERROR)
 
+    def _checked_set_codes(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(item.code for item in self._result
+                                  if item.code and item.found and item.valid
+                                  and reaggregation.is_set(item)))
+
+    def _disband_checked_sets(self) -> None:
+        if self._busy or not self.result_disband.isEnabled():
+            return
+        codes = self._checked_set_codes()
+        if len(codes) < 2:
+            return
+        current = service.current()
+        inn, thumbprint, contour = current.inn, current.thumbprint, current.contour
+        self._set_busy(True)
+        self.result_hint.setText("Уточняем состав и статусы наборов в ЧЗ…")
+        run_task(
+            reaggregation.prepare_disband_many, codes, inn, thumbprint, contour,
+            on_result=lambda result: self._confirm_disband_sets(result, inn, thumbprint, contour),
+            on_error=self._disband_sets_failed,
+        )
+
+    def _confirm_disband_sets(self, result: tuple[list[CodeInfo], dict[str, str]],
+                              inn: str, thumbprint: str, contour: Contour) -> None:
+        ready, skipped = result
+        if not ready:
+            self._disband_sets_finished(([], {}), skipped)
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Расформирование наборов")
+        dialog.setText(f"Освободить все вложения в наборах ({len(ready)})?")
+        note = f"ИНН {inn} · {contour.title} · Документов: {len(ready)}."
+        if skipped:
+            note += f" Пропущено наборов: {len(skipped)}."
+        dialog.setInformativeText(note)
+        details = [f"{info.code} · {info.product_name or 'Набор'} · вложений: {len(info.children)}"
+                   for info in ready]
+        details.extend(f"{code} · Пропущен. {reason}" for code, reason in skipped.items())
+        dialog.setDetailedText("\n".join(details))
+        send = dialog.addButton("Подписать и отправить", QMessageBox.ButtonRole.AcceptRole)
+        cancel = dialog.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() is not send:
+            self._set_busy(False)
+            self.result_hint.setText("Расформирование отменено.")
+            return
+        self.result_hint.setText(f"Расформирование наборов… 0 из {len(ready)}")
+        run_task(
+            reaggregation.disband_many, ready, inn, thumbprint, contour,
+            on_result=lambda result: self._disband_sets_finished(result, skipped),
+            on_error=self._disband_sets_failed,
+            on_progress=lambda done, total: self.result_hint.setText(
+                f"Расформирование наборов… {done} из {total}"),
+        )
+
+    def _disband_sets_finished(self, result: tuple[list[Operation], dict[str, str]],
+                               skipped: dict[str, str]) -> None:
+        operations, errors = result
+        self._set_busy(False)
+        self.reload_journal()
+        done = sum(operation.status is OperationStatus.DONE for operation in operations)
+        pending = sum(operation.status.pending for operation in operations)
+        failed = len(operations) - done - pending + len(errors)
+        summary = (f"Расформировано: {done} · Ожидают результата: {pending} · "
+                   f"С ошибкой: {failed} · Пропущено: {len(skipped)}")
+        self.result_hint.setText(summary)
+        details = []
+        for operation in operations:
+            fields = (operation.reason, operation.status.title, operation.document_id, operation.error)
+            details.append(" · ".join(filter(None, fields)))
+        details.extend(f"{code} · Ошибка. {reason}" for code, reason in errors.items())
+        details.extend(f"{code} · Пропущен. {reason}" for code, reason in skipped.items())
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Результат расформирования наборов")
+        dialog.setText(summary)
+        dialog.setDetailedText("\n".join(details))
+        dialog.exec()
+
+    def _disband_sets_failed(self, message: str) -> None:
+        self._set_busy(False)
+        self.reload_journal()
+        self.result_hint.setText("Расформирование прервано. Проверьте журнал операций.")
+        self.notify(message, ToastKind.ERROR)
+
     def _show_code_package(self, code: str) -> None:
         current = service.current()
         if (not service.signed_in() or current.contour is not self.contour
@@ -3886,6 +3976,13 @@ class MarkingPage(QWidget):
         self.result_return.setVisible(bool(return_count))
         self.result_return.setEnabled(bool(return_count) and not busy)
         self.result_return.setText(f"Вернуть в оборот ({return_count})…")
+        set_count = len(self._checked_set_codes()) if (
+            signed and current.inn and current.thumbprint
+            and current.contour is self.contour and self._result_contour is self.contour
+        ) else 0
+        self.result_disband.setVisible(set_count > 1)
+        self.result_disband.setEnabled(set_count > 1 and not busy)
+        self.result_disband.setText(f"Расформировать наборы ({set_count})…")
         self.login_button.setEnabled(bool(self.thumbprint) and not busy
                                      and not signed)
         self.logout_button.setEnabled(signed and not busy)

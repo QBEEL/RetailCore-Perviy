@@ -33,7 +33,7 @@ def fresh(monkeypatch):
 def test_removal_document_and_journal(fresh, monkeypatch):
     calls = []
 
-    def submit(document, thumbprint, group, contour, *, on_created):
+    def submit(document, thumbprint, group, contour, *, on_created, wait):
         calls.append((json.loads(document.render()), document.wire_type(group), group))
         on_created("test-document")
         waiting, = store.pending()
@@ -134,7 +134,7 @@ def test_disband_is_signed_once_and_pending_status_is_refreshed(fresh, monkeypat
     fresh[BOX] = parent
     submissions = []
 
-    def submit(document, thumbprint, group, contour, *, on_created):
+    def submit(document, thumbprint, group, contour, *, on_created, wait):
         submissions.append((json.loads(document.render()), document.wire_type(group), thumbprint, contour))
         on_created("test-disband")
         return introduce.Sent("test-disband", introduce.DocStatus("IN_PROGRESS"))
@@ -175,6 +175,41 @@ def test_disband_rejects_an_ineligible_or_changed_parent(fresh, change, message)
     with pytest.raises(ValueError, match=message):
         reaggregation.disband(BOX, (ITEM,), parent, INN, "test", CONTOUR)
     assert not store.pending()
+
+
+def test_disband_many_rechecks_each_set_and_keeps_partial_results(fresh, monkeypatch):
+    first = replace(fresh[BOX], package_type="SET")
+    changed = replace(first, code="TEST-CHANGED")
+    last = replace(first, code="TEST-LAST", product_group="cosmetics")
+    foreign = replace(first, code="TEST-FOREIGN", owner_inn="1111111111")
+    fresh.update((info.code, info) for info in (first, changed, last, foreign))
+    ready, skipped = reaggregation.prepare_disband_many(
+        (first.code, first.code, changed.code, foreign.code, last.code), INN, "test", CONTOUR,
+    )
+    assert ready == [first, changed, last]
+    assert "принадлежит вашей организации" in skipped[foreign.code]
+    fresh[changed.code] = replace(changed, children=(LEFT,))
+    sent = []
+    progress = []
+
+    def submit(document, thumbprint, group, contour, *, on_created, wait):
+        assert wait == 0
+        sent.append((document.package, group))
+        on_created(document.package)
+        status = "CHECKED_OK" if document.package == first.code else "IN_PROGRESS"
+        return introduce.Sent(document.package, introduce.DocStatus(status))
+
+    monkeypatch.setattr(introduce, "send", submit)
+    operations, errors = reaggregation.disband_many(
+        ready, INN, "test", CONTOUR, progress=lambda done, total: progress.append((done, total)),
+    )
+    assert sent == [(first.code, "chemistry"), (last.code, "cosmetics")]
+    assert "Состав или товарная группа" in errors[changed.code]
+    assert [operation.status for operation in operations] == [
+        OperationStatus.DONE, OperationStatus.SENT,
+    ]
+    assert [operation.reason for operation in store.pending()] == [last.code]
+    assert progress == [(1, 3), (2, 3), (3, 3)]
 
 
 def test_disband_rejects_a_changed_member_link(fresh):

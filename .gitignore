@@ -54,3 +54,5 @@ vendor/
 
 promo/
 "Честный знак/Маркировка.jpg"
+
+.venv.broken-*/

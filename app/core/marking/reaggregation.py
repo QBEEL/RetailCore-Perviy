@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Iterable
+from typing import Callable, Iterable
 
 from . import crypto, introduce, service, store, transport
 from .models import (
@@ -213,8 +213,44 @@ def disband_problem(info: CodeInfo, codes: Iterable[str], inn: str) -> str:
     return ""
 
 
+def prepare_disband_many(codes: tuple[str, ...], inn: str, thumbprint: str,
+                         contour: Contour) -> tuple[list[CodeInfo], dict[str, str]]:
+    """Уточняет состав и права на каждый набор перед общим подтверждением."""
+    _check_session(inn, thumbprint, contour)
+    unique = tuple(dict.fromkeys(codes))
+    fresh = {info.code: info for info in service.check_exact(unique, contour)}
+    _check_session(inn, thumbprint, contour)
+    ready = []
+    skipped = {}
+    for code in unique:
+        info = fresh.get(code, CodeInfo())
+        if problem := disband_problem(info, (), inn):
+            skipped[code] = problem
+        else:
+            ready.append(info)
+    return ready, skipped
+
+
+def disband_many(
+    sets: list[CodeInfo], inn: str, thumbprint: str, contour: Contour, *,
+    progress: Callable[[int, int], None] | None = None,
+) -> tuple[list[Operation], dict[str, str]]:
+    """Отправляет документы по наборам, сохраняя независимые результаты в журнале."""
+    operations = []
+    errors = {}
+    for index, info in enumerate(sets, 1):
+        try:
+            operations.append(disband(info.code, (), info, inn, thumbprint, contour, wait=0))
+        except (ValueError, transport.MarkingError) as error:
+            errors[info.code] = str(error)
+        if progress:
+            progress(index, len(sets))
+    return operations, errors
+
+
 def disband(package: str, codes: tuple[str, ...], expected: CodeInfo,
-            inn: str, thumbprint: str, contour: Contour) -> Operation:
+            inn: str, thumbprint: str, contour: Contour, *,
+            wait: float = introduce.WAIT_SECONDS) -> Operation:
     if not package or expected.code != package or package in codes:
         raise ValueError("Код набора отличается от подтверждённого в карточке.")
     _check_session(inn, thumbprint, contour)
@@ -234,7 +270,7 @@ def disband(package: str, codes: tuple[str, ...], expected: CodeInfo,
         kind=OperationKind.DISAGGREGATION, status=OperationStatus.SENDING,
         contour=contour, product_group=document.group, reason=package,
         codes=[package], comment=f"Вложений перед расформированием: {len(info.children)}",
-    ), thumbprint)
+    ), thumbprint, wait=wait)
 
 
 def _check_session(inn: str, thumbprint: str, contour: Contour) -> None:
@@ -245,7 +281,8 @@ def _check_session(inn: str, thumbprint: str, contour: Contour) -> None:
         raise ValueError("Сеанс ЧЗ сменился. Войдите под нужной организацией и сертификатом.")
 
 
-def _send(document: Removal | Disband, operation: Operation, thumbprint: str) -> Operation:
+def _send(document: Removal | Disband, operation: Operation, thumbprint: str, *,
+          wait: float = introduce.WAIT_SECONDS) -> Operation:
     contour = operation.contour
     _check_session(document.inn, thumbprint, contour)
     operation.certificate = service.current().owner
@@ -258,7 +295,8 @@ def _send(document: Removal | Disband, operation: Operation, thumbprint: str) ->
         store.update(operation)
 
     try:
-        answer = introduce.send(document, thumbprint, document.group, contour, on_created=created)
+        answer = introduce.send(document, thumbprint, document.group, contour,
+                                on_created=created, wait=wait)
     except (introduce.IntroduceProblem, crypto.CryptoUnavailable, crypto.SigningFailed) as error:
         operation.status = OperationStatus.FAILED
         operation.error = str(error)

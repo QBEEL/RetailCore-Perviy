@@ -1,49 +1,39 @@
 @echo off
-title RetailCore
-cd /d "%~dp0"
+setlocal
+chcp 65001 >nul
+set PYTHONUTF8=1
+cd /d "%~dp0" || goto failed
+set "PYTHON=%~dp0.venv\Scripts\python.exe"
 
-set "PYDIR=%~dp0.venv\Scripts"
-
-if not exist "%PYDIR%\python.exe" goto setup
-goto launch
-
-:setup
-echo.
-echo  Первый запуск: создаю окружение и устанавливаю библиотеки.
-echo  Это займет несколько минут, скачается около 250 МБ.
-echo.
-python -m venv "%~dp0.venv"
+"%PYTHON%" -c "import sys; sys.exit(sys.version_info[:2] != (3, 12))" >nul 2>&1
+if not errorlevel 1 goto dependencies
+echo ╨Э╨░╤Б╤В╤А╨░╨╕╨▓╨░╨╡╨╝ ╨╛╨║╤А╤Г╨╢╨╡╨╜╨╕╨╡ RetailCore ╨╜╨░ Python 3.12тАж
+py -3.12 -V
 if errorlevel 1 goto nopython
-"%PYDIR%\python.exe" -m pip install --upgrade pip --quiet
-"%PYDIR%\python.exe" -m pip install --require-hashes --only-binary=:all: -r "%~dp0requirements.txt"
-if errorlevel 1 goto nodeps
-echo.
-echo  Готово. Запускаю приложение.
+if exist ".venv" (
+    ren ".venv" ".venv.broken-%RANDOM%-%RANDOM%" || goto failed
+)
+py -3.12 -m venv ".venv" || goto failed
+
+:dependencies
+fc /b "requirements.txt" ".venv\retailcore-requirements.txt" >nul 2>&1
+if not errorlevel 1 goto launch
+"%PYTHON%" -m pip install --require-hashes --only-binary=:all: -r requirements.txt || goto failed
+copy /y "requirements.txt" ".venv\retailcore-requirements.txt" >nul || goto failed
 
 :launch
-if exist "%PYDIR%\pythonw.exe" goto quiet
-start "" "%PYDIR%\python.exe" run.py
-goto end
-
-:quiet
-start "" "%PYDIR%\pythonw.exe" run.py
-goto end
+"%PYTHON%" run.py %*
+if errorlevel 1 goto failed
+exit /b 0
 
 :nopython
+echo ╨г╤Б╤В╨░╨╜╨╛╨▓╨╕╤В╨╡ Python 3.12 ╨╕ ╤Г╨▒╨╡╨┤╨╕╤В╨╡╤Б╤М, ╤З╤В╨╛ ╤А╨░╨▒╨╛╤В╨░╨╡╤В ╨║╨╛╨╝╨░╨╜╨┤╨░ py -3.12.
+goto stop
+
+:failed
 echo.
-echo  Не удалось создать окружение.
-echo  Установите Python 3.12 или новее с сайта python.org
-echo  и обязательно отметьте пункт "Add Python to PATH".
-echo.
+echo ╨Ч╨░╨┐╤Г╤Б╨║ RetailCore ╨┐╤А╨╡╤А╨▓╨░╨╜. ╨Я╤А╨╕╤З╨╕╨╜╨░ ╤Г╨║╨░╨╖╨░╨╜╨░ ╨▓╤Л╤И╨╡.
+
+:stop
 pause
 exit /b 1
-
-:nodeps
-echo.
-echo  Не удалось установить библиотеки.
-echo  Проверьте подключение к интернету и запустите файл заново.
-echo.
-pause
-exit /b 1
-
-:end

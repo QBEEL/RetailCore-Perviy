@@ -1212,6 +1212,72 @@ def test_из_карточки_набора_видны_товары_и_стат�
     dialog.close_button.click()
 
 
+@pytest.mark.parametrize("confirm", [False, True])
+def test_расформирование_набора_из_результатов_работает_пакетно(
+        application, tmp_path, stub, monkeypatch, confirm):
+    from app.ui import marking_page
+
+    _, state = stub
+    state["signed"] = True
+    state["session"].thumbprint = "test"
+    first = _info(KI, package_type="SET", product_group="perfumery", children=("TEST-ITEM1",))
+    second = _info("TEST-SET-2", package_type="PRODUCT_SET", product_group="cosmetics",
+                   children=("TEST-ITEM2",))
+    foreign = _info("TEST-SET-3", package_type="SET", product_group="cosmetics",
+                    owner_inn="1111111111", children=("TEST-ITEM3",))
+    unit = _info("TEST-UNIT", package_type="UNIT")
+    packages = {info.code: info for info in (first, second, foreign)}
+    requests = []
+    sent = []
+    dialogs = []
+
+    def check_exact(codes, contour):
+        requests.append((tuple(codes), contour))
+        return [packages[code] for code in codes]
+
+    def disband(code, linked, expected, inn, thumbprint, contour, *, wait):
+        assert wait == 0
+        assert not linked
+        assert expected is packages[code]
+        assert (inn, thumbprint, contour) == ("2536000000", "test", Contour.SANDBOX)
+        sent.append(code)
+        status = OperationStatus.DONE if code == first.code else OperationStatus.SENT
+        return Operation(reason=code, status=status, document_id=f"doc-{code}")
+
+    def exec_dialog(dialog):
+        dialogs.append((dialog.windowTitle(), dialog.text(), dialog.detailedText()))
+        return 0
+
+    box = marking_page.QMessageBox
+    monkeypatch.setattr(marking_page.service, "check_exact", check_exact)
+    monkeypatch.setattr(marking_page.reaggregation, "disband", disband)
+    monkeypatch.setattr(box, "exec", exec_dialog)
+    monkeypatch.setattr(box, "clickedButton", lambda dialog: next(
+        button for button in dialog.buttons()
+        if button.text() == ("Подписать и отправить" if confirm else "Отмена")
+    ))
+
+    page = _page(application, tmp_path)
+    page._show_result([first])
+    assert page.result_disband.isHidden()
+    page._show_result([first, second, foreign, first, unit])
+    assert not page.result_disband.isHidden()
+    assert page.result_disband.text() == "Расформировать наборы (3)…"
+    page.result_disband.click()
+    assert not page.result_disband.isEnabled()
+    _settle(application)
+
+    assert requests == [((first.code, second.code, foreign.code), Contour.SANDBOX)]
+    assert len(dialogs) == (2 if confirm else 1)
+    assert "наборах (2)" in dialogs[0][1]
+    assert f"{foreign.code} · Пропущен" in dialogs[0][2]
+    assert sent == ([first.code, second.code] if confirm else [])
+    if confirm:
+        assert "Расформировано: 1 · Ожидают результата: 1" in dialogs[1][1]
+        assert f"doc-{second.code}" in dialogs[1][2]
+    assert page.result_disband.isEnabled()
+
+
 def test_двойной_щелчок_открывает_сведения_о_коде(application, tmp_path, stub, monkeypatch):
     """С отбором «только замечания» номер строки не равен номеру кода."""
     from app.ui import marking_page
