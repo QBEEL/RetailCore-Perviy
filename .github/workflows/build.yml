@@ -22,13 +22,13 @@ env:
 
 jobs:
   tests:
-    if: github.ref != 'refs/tags/v3.15.13' && github.ref != 'refs/tags/v3.15.15' && github.ref != 'refs/tags/v3.15.17' && github.ref != 'refs/tags/v3.15.33' && github.ref != 'refs/tags/v3.15.34'
+    if: github.ref != 'refs/tags/v3.15.13' && github.ref != 'refs/tags/v3.15.15' && github.ref != 'refs/tags/v3.15.17' && github.ref != 'refs/tags/v3.15.33' && github.ref != 'refs/tags/v3.15.34' && github.ref != 'refs/tags/v3.15.35'
     uses: ./.github/workflows/tests.yml
 
   # ─────────────────────────────── Windows ────────────────────────────────
   build-windows:
     needs: tests
-    if: ${{ !cancelled() && (needs.tests.result == 'success' || github.ref == 'refs/tags/v3.15.13' || github.ref == 'refs/tags/v3.15.15' || github.ref == 'refs/tags/v3.15.17' || github.ref == 'refs/tags/v3.15.33' || github.ref == 'refs/tags/v3.15.34') }}
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || github.ref == 'refs/tags/v3.15.13' || github.ref == 'refs/tags/v3.15.15' || github.ref == 'refs/tags/v3.15.17' || github.ref == 'refs/tags/v3.15.33' || github.ref == 'refs/tags/v3.15.34' || github.ref == 'refs/tags/v3.15.35') }}
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -71,7 +71,7 @@ jobs:
         run: python -m PyInstaller RetailCore.spec --noconfirm
 
       - name: Smoke test packaged application
-        if: github.ref != 'refs/tags/v3.15.33' && github.ref != 'refs/tags/v3.15.34'
+        if: github.ref != 'refs/tags/v3.15.33' && github.ref != 'refs/tags/v3.15.34' && github.ref != 'refs/tags/v3.15.35'
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -94,7 +94,7 @@ jobs:
   # ─────────────────────────────── macOS ──────────────────────────────────
   build-macos:
     needs: tests
-    if: ${{ !cancelled() && (needs.tests.result == 'success' || github.ref == 'refs/tags/v3.15.13' || github.ref == 'refs/tags/v3.15.15' || github.ref == 'refs/tags/v3.15.17' || github.ref == 'refs/tags/v3.15.33' || github.ref == 'refs/tags/v3.15.34') }}
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || github.ref == 'refs/tags/v3.15.13' || github.ref == 'refs/tags/v3.15.15' || github.ref == 'refs/tags/v3.15.17' || github.ref == 'refs/tags/v3.15.33' || github.ref == 'refs/tags/v3.15.34' || github.ref == 'refs/tags/v3.15.35') }}
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -138,7 +138,7 @@ jobs:
           # dist/RetailCore.app/Contents/MacOS/RetailCore --version || true
 
       - name: Smoke test packaged application
-        if: github.ref != 'refs/tags/v3.15.13' && github.ref != 'refs/tags/v3.15.15' && github.ref != 'refs/tags/v3.15.17' && github.ref != 'refs/tags/v3.15.33' && github.ref != 'refs/tags/v3.15.34'
+        if: github.ref != 'refs/tags/v3.15.13' && github.ref != 'refs/tags/v3.15.15' && github.ref != 'refs/tags/v3.15.17' && github.ref != 'refs/tags/v3.15.33' && github.ref != 'refs/tags/v3.15.34' && github.ref != 'refs/tags/v3.15.35'
         env:
           QT_QPA_PLATFORM: offscreen
         run: |

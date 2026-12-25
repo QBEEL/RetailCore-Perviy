@@ -508,7 +508,7 @@ def imported_before(file_hash: str, path: str | None = None) -> datetime | None:
 def last_import(path: str | None = None) -> dict[str, Any] | None:
     with connect(path) as connection:
         row = connection.execute(
-            "SELECT * FROM import_run ORDER BY id DESC LIMIT 1").fetchone()
+            "SELECT * FROM import_run WHERE error = '' ORDER BY id DESC LIMIT 1").fetchone()
     return dict(row) if row is not None else None
 
 

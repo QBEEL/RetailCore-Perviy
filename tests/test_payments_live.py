@@ -133,10 +133,12 @@ def test_hidden_or_saving_page_does_not_poll(live_page, deferred, monkeypatch, h
 
 def test_metadata_changes_refresh_small_dictionaries_without_reading_payment_history(live_page, deferred):
     live_page.backend.budgets.return_value = [module.Budget(year=2026, month=11, amount=9000)]
+    live_page.backend.last_import.return_value = {"finished_at": "2026-11-12T10:00:00"}
     live_page.backend.changes_since.return_value = Changes(replace(START, revision=2), metadata=True)
     live_page._poll_changes()
     complete(deferred[-1])
     assert live_page._budgets[(2026, 11)].amount == 9000
+    assert "12.11.2026" in live_page.import_date_label.text()
     assert live_page.backend.list_payments.call_count == 0
 
 

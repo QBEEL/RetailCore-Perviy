@@ -326,9 +326,10 @@ def imported_before(file_hash: str,
 
 
 @router.get("/last", response_model=ImportRun | None,
-            summary="Последний прогон импорта")
+            summary="Последний успешный импорт")
 def last_import(user: User = Depends(security.current_user)) -> ImportRun | None:
-    row = db.fetch_one(_SELECT + " ORDER BY r.finished_at DESC LIMIT 1")
+    row = db.fetch_one(
+        _SELECT + " WHERE r.error = '' ORDER BY r.finished_at DESC, r.id DESC LIMIT 1")
     return ImportRun(**row) if row else None
 
 

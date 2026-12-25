@@ -13,7 +13,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from app.core.payments import Budget, Payment, PaymentStatus, data, transport
+from app.core.payments import Budget, Payment, PaymentStatus, data, store, transport
 from app.core.settings import AppSettings
 from app.ui import payments_page as module
 
@@ -36,6 +36,7 @@ def page(application, monkeypatch):
         budgets=Mock(return_value=[Budget(year=2026, month=11, amount=1000)]),
         count_payments=Mock(return_value=1),
         unlinked_recipients=Mock(return_value=[]),
+        last_import=Mock(return_value=None),
         update_many=Mock(return_value=1),
         may_edit=lambda payment: True,
     )
@@ -43,8 +44,7 @@ def page(application, monkeypatch):
     monkeypatch.setattr(data, "online", lambda: True)
     monkeypatch.setattr(transport, "session", transport.Session())
     monkeypatch.setattr(module.dds, "catalog", Mock(return_value=[]))
-    widget = module.PaymentsPage(AppSettings(), Mock())
-    monkeypatch.setattr(widget, "_check_conflicts", lambda: None)
+    widget = module.PaymentsPage(AppSettings(payment_import_reminder=False), Mock())
     widget.backend = backend
     widget.rows = copy.deepcopy(rows)
     widget._total = 1
@@ -84,7 +84,7 @@ def wait_until(condition):
 def test_all_loading_io_runs_outside_gui_thread(page, monkeypatch):
     gui_thread = get_ident()
     readers = ["refresh_overdue", "list_payments", "known_values", "budgets",
-               "count_payments", "unlinked_recipients"]
+               "count_payments", "unlinked_recipients", "last_import"]
     for name in readers:
         original = getattr(page.backend, name)
 
@@ -98,6 +98,27 @@ def test_all_loading_io_runs_outside_gui_thread(page, monkeypatch):
     assert page._loaded
     assert page._total == 1 and page._budgets[(2026, 11)].amount == 1000
     assert page.notify.call_count == 0
+
+
+def test_import_date_uses_latest_successful_run(page, deferred, tmp_path, monkeypatch):
+    db_path = str(tmp_path / "payments.sqlite")
+    with store.connect(db_path) as connection:
+        connection.executemany(
+            "INSERT INTO import_run (finished_at, error) VALUES (?, ?)",
+            [("2026-11-12T10:00:00", ""), ("2026-11-13T10:00:00", "Ошибка")])
+        connection.commit()
+    monkeypatch.setattr(page.backend, "last_import", lambda: store.last_import(db_path))
+    page.reload()
+    complete(deferred[-1])
+    assert page.import_date_label.text() == "Последняя загрузка из 1С · 12.11.2026"
+
+
+def test_missing_import_date_keeps_payments_available(page, deferred):
+    page.backend.last_import.side_effect = transport.OfflineError("Connection unavailable")
+    page.reload()
+    complete(deferred[-1])
+    assert page.import_date_label.text() == "Нет данных о загрузке из 1С"
+    assert [payment.id for payment in page.rows] == [1]
 
 
 def test_move_keeps_event_loop_responsive_and_updates_only_after_success(page, monkeypatch):
@@ -134,7 +155,7 @@ def test_filters_reuse_metadata_but_explicit_refresh_reloads_it(page, deferred):
     complete(deferred[-1])
     assert page.backend.list_payments.call_count == 2
     for name in ("known_values", "budgets", "count_payments", "unlinked_recipients",
-                 "refresh_overdue"):
+                 "refresh_overdue", "last_import"):
         assert getattr(page.backend, name).call_count == 1
     assert module.dds.catalog.call_count == 1
     page.reload()

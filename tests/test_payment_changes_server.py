@@ -2,6 +2,7 @@
 import importlib
 import os
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
 
@@ -76,6 +77,27 @@ def test_move_does_not_force_metadata_reload_but_budget_edit_does(api):
     api.connection.execute("INSERT INTO budget(year,month,amount) VALUES (2026,11,1000)")
     updated = poll(api, delta)
     assert updated["metadata"] and updated["upserted"] == []
+
+
+def test_import_log_updates_manager_metadata_without_payment_changes(api):
+    manager = replace(api.user, is_admin=False)
+    api.main.app.dependency_overrides[api.security.current_user] = lambda: manager
+    start = head(api)
+    assert api.client.get("/api/imports/last").json() is None
+
+    api.main.app.dependency_overrides[api.security.current_user] = lambda: api.user
+    logged = api.client.post("/api/imports/log", json={"rows_total": 5, "rows_same": 5})
+    assert logged.status_code == 200
+
+    api.main.app.dependency_overrides[api.security.current_user] = lambda: manager
+    delta = poll(api, start)
+    assert delta["metadata"] and delta["upserted"] == [] and delta["removed_ids"] == []
+
+    api.main.app.dependency_overrides[api.security.current_user] = lambda: api.user
+    assert api.client.post("/api/imports/log", json={"error": "Ошибка"}).status_code == 200
+    api.main.app.dependency_overrides[api.security.current_user] = lambda: manager
+    result = api.client.get("/api/imports/last")
+    assert result.status_code == 200 and result.json()["id"] == logged.json()["id"]
 
 
 def test_initial_cursor_precedes_full_read_so_concurrent_changes_are_replayed(api):

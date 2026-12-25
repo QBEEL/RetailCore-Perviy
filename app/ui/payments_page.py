@@ -13,7 +13,7 @@ import calendar
 import os
 import random
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from time import monotonic
 from typing import Any, Callable
 
@@ -120,6 +120,7 @@ class PaymentMetadata:
     loaded_at: float
     day: date
     direction_data: tuple[list, dict] | None = None
+    last_import_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -209,6 +210,11 @@ class PaymentsPage(QWidget):
         titles.addWidget(Title("Оплаты поставщикам", self))
         self.subtitle = Subtitle("История оплат, календарь, бюджет и планирование", self)
         titles.addWidget(self.subtitle)
+        self.import_date_label = Subtitle("", self)
+        self.import_date_label.setToolTip(
+            "Дата завершения последней загрузки выгрузки 1С в открытую базу оплат")
+        self.import_date_label.hide()
+        titles.addWidget(self.import_date_label)
         head.addLayout(titles, 1)
 
         self.import_button = QPushButton("Импорт из 1С", self)
@@ -258,16 +264,6 @@ class PaymentsPage(QWidget):
         self.progress.setRange(0, 0)
         self.progress.setVisible(False)
         root.addWidget(self.progress)
-
-        # Оплаты в пользу поставщиков, за которыми человек не закреплён.
-        # Подменить коллегу в отпуске — обычное дело, поэтому не запрет и не
-        # ошибка; но чаще это признак незаявленного закрепления, и увидеть
-        # такое лучше самому, чем услышать от коллеги.
-        self.conflicts_hint = Hint("", self)
-        self.conflicts_hint.setStyleSheet(
-            f"color: {Palette.WARNING}; font-size: 12px;")
-        self.conflicts_hint.hide()
-        root.addWidget(self.conflicts_hint)
 
         # Панель отбора строится до вкладок: `current_filter` читает её поля, а
         # вкладки при сборке уже просят перечитать выборку.
@@ -1726,6 +1722,8 @@ class PaymentsPage(QWidget):
             return
         seq = self._reload_seq
         source = _source_key()
+        if self._metadata_source != source:
+            self.import_date_label.hide()
         metadata = self._metadata
         if (force or self._metadata_source != source or metadata is None
                 or monotonic() - metadata.loaded_at >= METADATA_TTL
@@ -1745,6 +1743,7 @@ class PaymentsPage(QWidget):
         self._metadata_source = source
         self._loading = False
         self._apply_data(payload)
+        self._remind_import(payload.metadata.last_import_date)
 
     def _load_failed(self, seq: int, source: tuple, message: str) -> None:
         if seq != self._reload_seq:
@@ -1758,7 +1757,7 @@ class PaymentsPage(QWidget):
         self.progress.setVisible(False)
         self.notify(message, ToastKind.ERROR)
 
-    def _apply_data(self, payload: PaymentData, *, check_conflicts: bool = True) -> None:
+    def _apply_data(self, payload: PaymentData) -> None:
         rows, metadata, overdue = payload.rows, payload.metadata, payload.overdue
         known = metadata.known
         self._metadata = metadata
@@ -1779,6 +1778,11 @@ class PaymentsPage(QWidget):
         self.tabs.setVisible(self._total > 0)
         self.filters.setVisible(self._total > 0)
         self._update_subtitle()
+        last_import_date = metadata.last_import_date
+        self.import_date_label.setText(
+            f"Последняя загрузка из 1С · {last_import_date:%d.%m.%Y}" if last_import_date
+            else "Нет данных о загрузке из 1С")
+        self.import_date_label.show()
         unlinked = metadata.unlinked
         self.link_button.setText(
             f"Привязать получателей ({unlinked})" if unlinked else "Привязать получателей")
@@ -1786,8 +1790,6 @@ class PaymentsPage(QWidget):
         self.duplicates_button.setVisible(self._may_check_duplicates())
         if overdue:
             self.notify(f"Просроченными стали {overdue} оплат", ToastKind.WARNING)
-        if check_conflicts:
-            self._check_conflicts()
         self._poll_delay = 2000
         self._schedule_poll()
 
@@ -1839,7 +1841,7 @@ class PaymentsPage(QWidget):
             ordered = sorted(rows.values(), key=lambda row: (row.pay_date or date.min, row.id),
                              reverse=True)
             self._apply_data(PaymentData(ordered, delta.metadata or self._metadata,
-                                         cursor=changes.cursor), check_conflicts=False)
+                                         cursor=changes.cursor))
         self._schedule_poll(50 if changes.more else None)
 
     def _poll_failed(self, seq: int, source: tuple, message: str) -> None:
@@ -1927,28 +1929,6 @@ class PaymentsPage(QWidget):
             f"Оплат в базе: {self._total} · показано {len(self.rows)} · "
             f"объём выборки {money(self.stats.total)} ₽")
 
-    def _check_conflicts(self) -> None:
-        """Спрашивает сервер, каким чужим поставщикам я платил.
-
-        Отдельной задачей, а не вместе с оплатами: подсказка необязательная, и
-        задерживать из-за неё таблицу незачем. Ошибка молча гасит строку —
-        закрепления могло не быть вовсе, если сервер старой версии.
-        """
-        def show(items: list) -> None:
-            if not items:
-                self.conflicts_hint.hide()
-                return
-            names = ", ".join(item.recipient for item in items[:3])
-            more = f" и ещё {len(items) - 3}" if len(items) > 3 else ""
-            self.conflicts_hint.setText(
-                f"Вы платили поставщикам, за которыми не закреплены: {names}"
-                f"{more}. Если ведёте их — отметьте своими во вкладке "
-                f"«Поставщики».")
-            self.conflicts_hint.show()
-
-        run_task(directory.conflicts, on_result=show,
-                 on_error=lambda _: self.conflicts_hint.hide())
-
     def _load_directions(self, after: Callable[[], None] | None = None) -> None:
         """Наполняет список направлений с сервера.
 
@@ -2020,7 +2000,6 @@ class PaymentsPage(QWidget):
         self._connect()
         self._load_directions()
         self.reload()
-        self._remind_import()
         # Не сразу: раздел ещё открывается, и окно поверх него мешало бы показу.
         QTimer.singleShot(400, self._remind_dds_item)
 
@@ -2034,6 +2013,7 @@ class PaymentsPage(QWidget):
         self._loaded = False
         self._reload_seq += 1
         self._metadata = None
+        self.import_date_label.hide()
         self._sync_cursor = None
         self._poll_timer.stop()
         self._poll_inflight = False
@@ -2079,7 +2059,7 @@ class PaymentsPage(QWidget):
             self.settings.payment_dds_notice_hidden = True
             self.settings.save()
 
-    def _remind_import(self) -> None:
+    def _remind_import(self, last_import_date: date | None) -> None:
         """Напоминание о свежей выгрузке — раз в неделю, по понедельникам."""
         if not self.settings.payment_import_reminder:
             return
@@ -2091,8 +2071,7 @@ class PaymentsPage(QWidget):
             return
         self.settings.payment_import_seen = stamp
         self.settings.save()
-        last = store.last_import()
-        when = f" Прошлый импорт: {last['finished_at'][:10]}." if last else ""
+        when = f" Прошлый импорт — {last_import_date:%d.%m.%Y}." if last_import_date else ""
         self.notify(f"Понедельник — время загрузить свежую выгрузку оплат.{when}", ToastKind.INFO)
 
     # =========================================================================
@@ -2390,7 +2369,25 @@ def _load_metadata(backend: Any, direction_data=None) -> PaymentMetadata:
     return PaymentMetadata(
         known=known, budgets=backend.budgets(), total=backend.count_payments(),
         unlinked=len(backend.unlinked_recipients()), loaded_at=monotonic(), day=date.today(),
-        direction_data=direction_data)
+        direction_data=direction_data, last_import_date=_last_import_date(backend))
+
+
+def _last_import_date(backend: Any) -> date | None:
+    try:
+        last = backend.last_import()
+    except transport.AuthError:
+        raise
+    except transport.ServerError:
+        return None
+    if not last or last.get("error"):
+        return None
+    try:
+        finished_at = datetime.fromisoformat(last.get("finished_at", ""))
+    except (ValueError, TypeError):
+        return None
+    if finished_at.tzinfo is not None:
+        finished_at = finished_at.astimezone()
+    return finished_at.date()
 
 
 def _load_changes(cursor: Cursor, selection: Filter, metadata: PaymentMetadata,
