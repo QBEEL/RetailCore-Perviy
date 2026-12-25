@@ -245,44 +245,23 @@ def _settle(application) -> None:
         application.processEvents()
 
 
-def test_video_is_offered_on_first_open_and_can_be_replayed(application, tmp_path):
-    from PySide6.QtWidgets import QPushButton, QStackedWidget, QWidget
+def test_marking_opens_without_video_instruction(application, tmp_path):
+    from PySide6.QtWidgets import QDialog, QPushButton
 
     from app.ui.marking_page import MarkingPage
 
     settings_path = tmp_path / "settings.json"
-    settings_path.write_text("{}", encoding="utf-8")
-    stack = QStackedWidget()
-    other = QWidget()
-    stack.addWidget(other)
+    original_settings = '{"marking_tutorial_seen": false}'
+    settings_path.write_text(original_settings, encoding="utf-8")
     page = MarkingPage(AppSettings.load(str(settings_path)), lambda *_: None)
-    stack.addWidget(page)
-    stack.show()
+    page.show()
     try:
         application.processEvents()
-        assert page._tutorial is None
-
-        stack.setCurrentWidget(page)
-        application.processEvents()
-        tutorial = page._tutorial
-        assert tutorial is not None and tutorial.isVisible()
-        tutorial.reject()
-
-        reloaded = AppSettings.load(str(settings_path))
-        assert reloaded.marking_tutorial_seen
-        page.settings = reloaded
-        stack.setCurrentWidget(other)
-        stack.setCurrentWidget(page)
-        application.processEvents()
-        assert page._tutorial is None
-
-        replay = next(button for button in page.findChildren(QPushButton)
-                      if button.text() == "Видеоинструкция")
-        replay.click()
-        assert page._tutorial is not None and page._tutorial.isVisible()
-        page._tutorial.reject()
+        assert all(button.text() != "Видеоинструкция" for button in page.findChildren(QPushButton))
+        assert not any(dialog.isVisible() for dialog in page.findChildren(QDialog))
+        assert settings_path.read_text(encoding="utf-8") == original_settings
     finally:
-        stack.close()
+        page.close()
 
 
 def _info(code: str, **kwargs) -> CodeInfo:

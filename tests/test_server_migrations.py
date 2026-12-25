@@ -66,7 +66,6 @@ def test_empty_database_reaches_current_schema_and_seeds(database):
     _, connection = database
     applied = migrate(connection)
     assert applied == [item.name for item in migrations.load(DB)]
-    assert len(applied) == 24
     with connection.cursor() as cursor:
         migrations.check_current(cursor)
     assert connection.execute("SELECT count(*) AS n FROM claim_brand").fetchone()["n"] > 600
@@ -209,15 +208,16 @@ def test_old_shell_history_is_adopted_without_replaying_sql(database):
 
 def test_failed_file_rolls_back_sql_and_history_then_can_resume(database, db_files):
     _, connection = database
-    failed = db_files / "migrations" / "025_failure.sql"
+    expected = len(migrations.load(db_files))
+    failed = db_files / "migrations" / f"{expected + 1:03}_failure.sql"
     failed.write_text("CREATE TABLE migration_probe(id INT); SELECT 1/0;", encoding="utf-8")
     with pytest.raises(psycopg.errors.DivisionByZero):
         migrate(connection, db_files)
-    assert len(history(connection)) == 24
+    assert len(history(connection)) == expected
     assert connection.execute("SELECT to_regclass('migration_probe') AS t").fetchone()["t"] is None
     failed.write_text("CREATE TABLE migration_probe(id INT);", encoding="utf-8")
     assert migrate(connection, db_files) == [failed.name]
-    assert len(history(connection)) == 25
+    assert len(history(connection)) == expected + 1
 
 
 def test_changed_applied_file_is_rejected_before_pending_sql(database, db_files):
@@ -225,7 +225,8 @@ def test_changed_applied_file_is_rejected_before_pending_sql(database, db_files)
     migrate(connection, db_files)
     changed = db_files / "migrations" / "020_claim_marking.sql"
     changed.write_text(changed.read_text(encoding="utf-8") + "\n-- changed\n", encoding="utf-8")
-    (db_files / "migrations" / "025_pending.sql").write_text("CREATE TABLE should_not_exist(id INT);", encoding="utf-8")
+    pending = db_files / "migrations" / f"{len(migrations.load(db_files)) + 1:03}_pending.sql"
+    pending.write_text("CREATE TABLE should_not_exist(id INT);", encoding="utf-8")
     with pytest.raises(migrations.MigrationError, match="020"):
         migrate(connection, db_files)
     assert connection.execute("SELECT to_regclass('should_not_exist') AS t").fetchone()["t"] is None
@@ -288,9 +289,9 @@ def test_parallel_runs_are_serialized(database):
             assert waiting, "второй мигратор должен ждать блокировку первого"
         finally:
             release.set()
-        assert len(initial.result(timeout=20)) == 24
+        assert len(initial.result(timeout=20)) == len(migrations.load(DB))
         assert concurrent.result(timeout=20) == []
-    assert len(history(connection)) == 24
+    assert len(history(connection)) == len(migrations.load(DB))
 
 
 @pytest.fixture
@@ -348,6 +349,27 @@ def test_api_serves_health_after_migrations(database, load_api):
             response = client.get(path, headers=headers)
             assert response.status_code == 200, (path, response.text)
     assert main.db.pool.closed
+
+
+def test_payments_maintenance_survives_api_restart(database, load_api):
+    dsn, connection = database
+    migrate(connection)
+    assert connection.execute(
+        "SELECT enabled FROM payments_maintenance").fetchone() == {"enabled": False}
+    for enabled in (True, False):
+        main, client = load_api(dsn)
+        security = importlib.import_module(main.__package__ + ".security")
+        ident = connection.execute(
+            "INSERT INTO app_user(login,password_hash,is_admin) VALUES (%s,'test',TRUE) "
+            "RETURNING id", (f"admin_{enabled}",)).fetchone()["id"]
+        user = security.User(ident, f"admin_{enabled}", "Admin", True, frozenset())
+        main.app.dependency_overrides[security.current_user] = lambda: user
+        with client:
+            response = client.get("/api/maintenance/payments")
+            assert response.json() == {"enabled": not enabled}
+            response = client.put("/api/maintenance/payments", json={"enabled": enabled})
+            assert response.json() == {"enabled": enabled}
+            assert client.get("/api/payments/changes/head").status_code == (503 if enabled else 200)
 
 
 def test_admin_renames_user_without_changing_account_identity(database, load_api):

@@ -119,6 +119,10 @@ class OfflineError(ServerError):
     """До сервера не достучались. Данные не изменились — можно повторить."""
 
 
+class PaymentsMaintenance(ServerError):
+    """Администратор временно приостановил общую базу оплат."""
+
+
 @dataclass
 class Session:
     """Кто вошёл и чем подписаны запросы."""
@@ -220,6 +224,11 @@ def _failure(error: urllib.error.HTTPError, *, authorization: str | None = None)
         detail = json.loads(_response_body(error)).get("detail", "")
     except (ValueError, AttributeError, OSError, EOFError):
         detail = ""
+    if isinstance(detail, dict):
+        message = str(detail.get("message") or "")
+        if error.code == 503 and detail.get("code") == "payments_maintenance":
+            return PaymentsMaintenance(message or "В разделе «Оплаты» идут техработы.", 503)
+        detail = message
     if isinstance(detail, list):
         # Ошибка проверки полей от FastAPI приходит списком.
         detail = "; ".join(str(item.get("msg", item)) for item in detail)

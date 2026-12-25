@@ -272,6 +272,7 @@ FIELD_TITLES = {
     "ids": "записей",
     "note": "примечание",
     "color": "цвет",
+    "enabled": "техработы включены",
     # Что стёрло удаление данных: журнал остаётся, и объём удаления виден в нём.
     "payments": "оплат",
     "files": "вложений",
@@ -456,6 +457,19 @@ def delete_cover(cover_id: int) -> None:
 # Слово подтверждения. Такое же ждёт сервер: набрать его — единственный способ
 # сказать «да» этому действию.
 CONFIRM = "УДАЛИТЬ"
+
+
+def payments_maintenance() -> bool | None:
+    try:
+        return transport.get("/api/maintenance/payments")["enabled"]
+    except transport.ServerError as error:
+        if error.status == 404:
+            return None
+        raise
+
+
+def set_payments_maintenance(enabled: bool) -> bool:
+    return transport.put("/api/maintenance/payments", {"enabled": enabled})["enabled"]
 
 
 def _scope(row: dict) -> Scope:

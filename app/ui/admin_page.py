@@ -162,7 +162,9 @@ class AdminPage(QWidget):
         self.tabs.addTab(self._claims_tab(), "Закрепление поставщиков")
         self.tabs.addTab(self._dds_tab(), "Статьи ДДС")
         self.tabs.addTab(self._journal_tab(), "Журнал изменений")
-        self.tabs.addTab(self._maintenance_tab(), "Обслуживание")
+        self._maintenance_page = self._maintenance_tab()
+        self.tabs.addTab(self._maintenance_page, "Обслуживание")
+        self.tabs.currentChanged.connect(self._maintenance_tab_changed)
         approvals = self._disband_tab()
         self.tabs.addTab(approvals, "Расформирование наборов")
         self.tabs.currentChanged.connect(
@@ -540,15 +542,30 @@ class AdminPage(QWidget):
         return box
 
     def _maintenance_tab(self) -> QWidget:
-        """Удаление данных общей базы.
-
-        Отдельной вкладкой, а не кнопкой рядом с правкой учёток: это действие
-        выполняют раз в год, и стоять оно должно там, где его не нажмут заодно.
-        """
+        """Настройки обслуживания общей базы."""
         page = QWidget(self)
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, Metrics.GAP, 0, 0)
         layout.setSpacing(Metrics.GAP)
+
+        pause = Card(page)
+        pause.body().addWidget(SectionTitle("Техработы в «Оплатах»"))
+        pause.body().addWidget(Hint(
+            "Приостановите общую базу перед обновлением сервера. "
+            "Пользователи увидят мини-игру «Собери заказ». После обновления "
+            "выключите режим, чтобы снова открыть «Оплаты»."))
+        self.payments_pause_status = Hint("Проверяем состояние…")
+        pause.body().addWidget(self.payments_pause_status)
+        actions = QHBoxLayout()
+        self.payments_pause = QPushButton("Включить техработы", page)
+        self.payments_pause.setEnabled(False)
+        self.payments_pause.clicked.connect(self._toggle_payments_maintenance)
+        actions.addWidget(self.payments_pause)
+        actions.addStretch(1)
+        pause.body().addLayout(actions)
+        layout.addWidget(pause)
+        self._payments_paused: bool | None = None
+        self._maintenance_busy = False
 
         card = Card(page)
         card.body().addWidget(SectionTitle("Удаление данных"))
@@ -583,6 +600,46 @@ class AdminPage(QWidget):
         layout.addStretch(1)
         return page
 
+    def _maintenance_tab_changed(self, _index: int) -> None:
+        if self.tabs.currentWidget() is self._maintenance_page:
+            self._read_payments_maintenance()
+
+    def _read_payments_maintenance(self) -> None:
+        if self._maintenance_busy or not (transport.session.active and transport.session.is_admin):
+            return
+        self._maintenance_busy = True
+        self.payments_pause.setEnabled(False)
+        self.payments_pause_status.setText("Проверяем состояние…")
+        run_task(admin.payments_maintenance, on_result=self._show_payments_maintenance,
+                 on_error=self._payments_maintenance_error)
+
+    def _show_payments_maintenance(self, enabled: bool | None) -> None:
+        self._maintenance_busy = False
+        self._payments_paused = enabled
+        self.payments_pause.setEnabled(enabled is not None and transport.session.is_admin)
+        self.payments_pause.setText("Выключить техработы" if enabled else "Включить техработы")
+        self.payments_pause_status.setText(
+            "Обновите сервер, чтобы включать техработы." if enabled is None else
+            "Техработы включены. Общая база оплат на паузе." if enabled else
+            "Техработы выключены. Общая база оплат доступна.")
+
+    def _toggle_payments_maintenance(self) -> None:
+        if self._payments_paused is None or self._maintenance_busy:
+            return
+        self._maintenance_busy = True
+        self.payments_pause.setEnabled(False)
+        self.payments_pause_status.setText("Сохраняем состояние…")
+        run_task(admin.set_payments_maintenance, not self._payments_paused,
+                 on_result=self._show_payments_maintenance,
+                 on_error=self._payments_maintenance_error)
+
+    def _payments_maintenance_error(self, message: str) -> None:
+        self._maintenance_busy = False
+        self._payments_paused = None
+        self.payments_pause.setEnabled(False)
+        self.payments_pause_status.setText("Состояние недоступно. Нажмите «Обновить».")
+        self.notify(message, ToastKind.ERROR)
+
     # --- загрузка -------------------------------------------------------------
 
     def restore(self) -> None:
@@ -602,11 +659,13 @@ class AdminPage(QWidget):
                        self.wipe_button):
             button.setEnabled(available)
         if not available:
+            self.payments_pause.setEnabled(False)
             self.disband_requests.set_items([])
             self.subtitle.setText("Требуется вход администратором")
             return
 
         self._journal_request += 1
+        self._maintenance_tab_changed(self.tabs.currentIndex())
         run_task(_load_all, self._journal_query(), on_result=self._apply,
                  on_error=self._failed)
 

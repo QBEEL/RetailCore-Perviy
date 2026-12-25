@@ -1,4 +1,4 @@
 """Единый источник версии серверного API RetailCore."""
 from __future__ import annotations
 
-API_VERSION = "3.15.33"
+API_VERSION = "3.15.35"

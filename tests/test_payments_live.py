@@ -59,6 +59,47 @@ def test_only_one_poll_can_be_inflight(live_page, deferred):
     assert len(deferred) == 1
 
 
+def test_maintenance_opens_game_and_recovers_after_restart(live_page, deferred):
+    page = live_page
+    backend = page.backend
+    backend.changes_since.side_effect = transport.PaymentsMaintenance("Техработы", 503)
+    page._poll_changes()
+    complete(deferred[-1])
+    assert page._screen.currentWidget() is page._game
+    assert "техработы" in page._game.title.text()
+    assert not page._game.board._running
+    assert page._sync_cursor is None and page._poll_timer.isActive()
+    assert not page._source_ready()
+    page._game.play.click()
+    assert page._game.board._running
+
+    backend.changes_head = Mock(side_effect=transport.OfflineError("Сервер перезапускается"))
+    page._poll_changes()
+    complete(deferred[-1])
+    assert page._screen.currentWidget() is page._game
+    assert page._game.board._running
+    assert page._poll_timer.isActive()
+    assert "техработы" in page._game.title.text()
+
+    backend.changes_head = Mock(return_value=START)
+    page._game.retry.click()
+    complete(deferred[-1])
+    assert page._screen.currentWidget() is page._content
+    assert not page._game.board._running
+    assert page._sync_cursor == START
+    assert page._poll_timer.isActive()
+
+
+def test_connection_error_without_planned_maintenance_has_its_own_notice(live_page, deferred):
+    live_page.backend.changes_since.side_effect = transport.OfflineError("Нет связи")
+    live_page._poll_changes()
+    complete(deferred[-1])
+
+    assert live_page._screen.currentWidget() is live_page._game
+    assert "Сервер оплат недоступен" == live_page._game.title.text()
+    assert not live_page._game.board._running
+
+
 def test_reload_and_move_discard_old_poll_without_advancing_cursor(live_page, deferred):
     live_page._poll_changes()
     old = deferred[-1]

@@ -69,6 +69,40 @@ class WipeIn(BaseModel):
     password: str = ""
 
 
+class PaymentsMaintenance(BaseModel):
+    enabled: bool
+
+
+@router.get("/payments", response_model=PaymentsMaintenance)
+def payments_status(user: User = Depends(security.admin_only)) -> PaymentsMaintenance:
+    row = db.fetch_one("SELECT enabled FROM payments_maintenance")
+    return PaymentsMaintenance(enabled=row["enabled"])
+
+
+@router.put("/payments", response_model=PaymentsMaintenance)
+def set_payments_status(form: PaymentsMaintenance,
+                        user: User = Depends(security.admin_only)) -> PaymentsMaintenance:
+    with db.cursor() as handle:
+        handle.execute(
+            "UPDATE payments_maintenance SET enabled = %s WHERE enabled <> %s",
+            (form.enabled, form.enabled))
+        if handle.rowcount:
+            handle.execute(
+                "INSERT INTO audit_log (user_id, entity, action, changes)"
+                " VALUES (%s, 'payments', 'maintenance', %s)",
+                (user.id, json.dumps({"enabled": form.enabled})))
+    return form
+
+
+def payments_available(user: User = Depends(security.current_user)) -> None:
+    row = db.fetch_one("SELECT enabled FROM payments_maintenance")
+    if row["enabled"]:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "payments_maintenance", "message": "В разделе «Оплаты» идут техработы."},
+            headers={"Cache-Control": "no-store"})
+
+
 @router.get("/scope", response_model=Scope, summary="Что будет стёрто")
 def scope(user: User = Depends(security.admin_only)) -> Scope:
     return Scope(**db.fetch_one(_COUNTS))

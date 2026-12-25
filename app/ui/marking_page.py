@@ -33,7 +33,7 @@ from typing import Callable, Sequence
 from uuid import UUID
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QShowEvent
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -89,7 +89,6 @@ from ..core.marking.reconcile import Reconciliation, Scan, Verdict
 from ..core.marking.upd import Document, Line, UpdProblem
 from ..core.settings import AppSettings
 from . import icons
-from .resources import asset
 from .tasks import run_task
 from .theme import Metrics, Palette
 from .widgets.common import (
@@ -121,7 +120,6 @@ from .widgets.sale_tab import SaleTab
 from .widgets.sets_tab import SetsTab
 from .widgets.marking_packages import PackagesDialog
 from .widgets.marking_catalog import MarkingCatalogTab
-from .widgets.marking_tutorial import MarkingTutorial
 from .widgets.withdrawal_tab import WithdrawalTab
 
 # Высота таблицы результата, когда её развернули. В свёрнутом виде таблица
@@ -244,7 +242,6 @@ class MarkingPage(QWidget):
         super().__init__(parent)
         self.settings = settings
         self.notify = notify
-        self._tutorial: MarkingTutorial | None = None
         self._certificates: list = []
         # До первого чтения хранилища считаем, что КриптоПро есть: обратное
         # утверждение — вывод, а не догадка, и делать его до проверки нельзя.
@@ -311,10 +308,6 @@ class MarkingPage(QWidget):
             "обязательна и что ещё впереди")
         self.deadlines_button.toggled.connect(self._toggle_deadlines)
         heading.addWidget(self.deadlines_button)
-        tutorial_button = QPushButton("Видеоинструкция", self)
-        tutorial_button.setIcon(icons.icon("run"))
-        tutorial_button.clicked.connect(self.show_tutorial)
-        heading.addWidget(tutorial_button)
         heading.addStretch(1)
         self.identity_badge = Badge("", Palette.TEXT_MUTED, Palette.SURFACE_ALT, self)
         self.identity_badge.setTextInteractionFlags(
@@ -382,37 +375,6 @@ class MarkingPage(QWidget):
         for tabs in (self.tabs, self.order_tabs):
             tabs.currentChanged.connect(lambda _index, tabs=tabs: _fit_to_current(tabs))
             _fit_to_current(tabs)
-
-    def showEvent(self, event: QShowEvent) -> None:
-        super().showEvent(event)
-        if not self.settings.marking_tutorial_seen:
-            QTimer.singleShot(0, self, self._offer_tutorial)
-
-    def _offer_tutorial(self) -> None:
-        if self.isVisible() and not self.settings.marking_tutorial_seen:
-            self.show_tutorial()
-
-    def show_tutorial(self) -> None:
-        if self._tutorial is not None:
-            self._tutorial.activateWindow()
-            return
-        path = asset("marking-tutorial.mp4")
-        if not path.is_file():
-            self.notify("Файл видеоинструкции не найден.", ToastKind.WARNING)
-            return
-        self._tutorial = MarkingTutorial(path, self)
-        self._tutorial.finished.connect(self._tutorial_closed)
-        self._tutorial.open()
-        if not self.settings.marking_tutorial_seen:
-            self.settings.marking_tutorial_seen = True
-            try:
-                self.settings.save()
-            except OSError:
-                self.notify("Не удалось сохранить отметку о видеоинструкции.",
-                            ToastKind.WARNING)
-
-    def _tutorial_closed(self, _result: int) -> None:
-        self._tutorial = None
 
     def _check_tab(self) -> QWidget:
         page = QWidget(self)

@@ -186,8 +186,10 @@ def test_месяц_без_оплат_не_ломает_вкладку(page):
 
 def test_панель_отбора_стоит_над_вкладками(page):
     """Выборка общая, поэтому фильтры не должны прятаться в одну вкладку."""
-    assert page.filters.parent() is page
-    assert page.filters is not page.tabs
+    content = page.tabs.parentWidget()
+    assert page.filters.parentWidget() is content
+    layout = content.layout()
+    assert 0 <= layout.indexOf(page.filters) < layout.indexOf(page.tabs)
 
 
 def test_кнопка_сворачивает_панель(page):

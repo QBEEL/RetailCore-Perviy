@@ -14,8 +14,10 @@ import os
 import random
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from enum import Enum, auto
+from functools import wraps
 from time import monotonic
-from typing import Any, Callable
+from typing import Any, Callable, ParamSpec, TypeVar
 
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStackedLayout,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -103,12 +106,14 @@ from .widgets.payment_dialogs import (
     RecipientLinkDialog,
 )
 from .widgets.login_dialog import ensure_session
+from .widgets.payments_game import OrderGame
 from .widgets.plan_dialogs import PlanImportDialog, PlanTemplateDialog
 from .widgets.table import ROLE_PAYLOAD, Column, DataTable
 from .widgets.toast import ToastKind
 
 Notify = Callable[[str, ToastKind], None]
 METADATA_TTL = 30.0
+MAINTENANCE_RETRY_MS = 5000
 
 
 @dataclass(frozen=True)
@@ -135,6 +140,11 @@ class PaymentData:
 class PaymentDelta:
     changes: Changes
     metadata: PaymentMetadata | None = None
+
+
+class PaymentsUnavailable(Enum):
+    MAINTENANCE = auto()
+    CONNECTION = auto()
 
 
 def _source_key() -> tuple:
@@ -196,11 +206,18 @@ class PaymentsPage(QWidget):
         self._sync_cursor: Cursor | None = None
         self._poll_inflight = False
         self._poll_delay = 2000
+        self._maintenance_server: str | None = None
         self._poll_timer = QTimer(self)
         self._poll_timer.setSingleShot(True)
         self._poll_timer.timeout.connect(self._poll_changes)
 
-        root = QVBoxLayout(self)
+        self._screen = QStackedLayout(self)
+        self._content = QWidget(self)
+        self._screen.addWidget(self._content)
+        self._game = OrderGame(self)
+        self._game.retry_requested.connect(self.reload)
+        self._screen.addWidget(self._game)
+        root = QVBoxLayout(self._content)
         root.setContentsMargins(Metrics.PAD + 8, Metrics.PAD + 4, Metrics.PAD + 8, Metrics.PAD)
         root.setSpacing(Metrics.GAP)
 
@@ -1732,16 +1749,25 @@ class PaymentsPage(QWidget):
             self._metadata = None
         self._loading = True
         self.progress.setVisible(True)
+        self._game.retry.setEnabled(False)
         run_task(
             _load_all, self.current_filter(), metadata, source[0],
             on_result=lambda payload: self._loaded_result(seq, source, payload),
             on_error=lambda message: self._load_failed(seq, source, message))
 
-    def _loaded_result(self, seq: int, source: tuple, payload: PaymentData) -> None:
+    def _loaded_result(self, seq: int, source: tuple,
+                       payload: PaymentData | PaymentsUnavailable) -> None:
         if seq != self._reload_seq or source != _source_key():
             return
         self._metadata_source = source
         self._loading = False
+        if isinstance(payload, PaymentsUnavailable):
+            self._show_maintenance(payload)
+            return
+        if self._in_maintenance():
+            self._game.reset()
+        self._maintenance_server = None
+        self._screen.setCurrentWidget(self._content)
         self._apply_data(payload)
         self._remind_import(payload.metadata.last_import_date)
 
@@ -1750,8 +1776,28 @@ class PaymentsPage(QWidget):
             return
         self._loading = False
         self.progress.setVisible(False)
+        self._game.retry.setEnabled(True)
+        if self._in_maintenance() and source == _source_key() and store.online():
+            self._schedule_poll()
+            return
         if _source_error_is_current(source):
             self._failed(message)
+
+    def _in_maintenance(self) -> bool:
+        return self._screen.currentWidget() is self._game
+
+    def _show_maintenance(self, reason: PaymentsUnavailable = PaymentsUnavailable.MAINTENANCE) -> None:
+        self.invalidate()
+        server = transport.session.base_url
+        if reason is PaymentsUnavailable.MAINTENANCE:
+            self._maintenance_server = server
+        self._game.set_unreachable(self._maintenance_server != server)
+        if not self._in_maintenance():
+            self._screen.setCurrentWidget(self._game)
+            for dialog in self.findChildren(QDialog):
+                dialog.reject()
+        self._game.retry.setEnabled(True)
+        self._schedule_poll()
 
     def _failed(self, message: str) -> None:
         self.progress.setVisible(False)
@@ -1763,6 +1809,7 @@ class PaymentsPage(QWidget):
         self._metadata = metadata
         self._sync_cursor = payload.cursor
         self.progress.setVisible(False)
+        self._game.retry.setEnabled(True)
         self.rows = rows
         self._known = known
         self.stats = analytics.overview(rows)
@@ -1794,11 +1841,18 @@ class PaymentsPage(QWidget):
         self._schedule_poll()
 
     def _schedule_poll(self, delay: int | None = None) -> None:
-        if self._sync_cursor is not None and store.online() and self.isVisible():
+        if not store.online() or not self.isVisible():
+            return
+        if self._in_maintenance():
+            self._poll_timer.start(MAINTENANCE_RETRY_MS if delay is None else delay)
+        elif self._sync_cursor is not None:
             self._poll_timer.start(
                 delay if delay is not None else self._poll_delay + random.randint(0, 250))
 
     def _poll_changes(self) -> None:
+        if self._in_maintenance() and self.isVisible() and not self._loading:
+            self.reload()
+            return
         if not store.online() or self._sync_cursor is None:
             return
         if not self.isVisible() or self._loading or self._move_pending:
@@ -1817,12 +1871,16 @@ class PaymentsPage(QWidget):
             on_result=lambda delta: self._apply_delta(seq, source, delta),
             on_error=lambda message: self._poll_failed(seq, source, message))
 
-    def _apply_delta(self, seq: int, source: tuple, delta: PaymentDelta) -> None:
+    def _apply_delta(self, seq: int, source: tuple,
+                     delta: PaymentDelta | PaymentsUnavailable) -> None:
         if seq != self._reload_seq:
             return
         self._poll_inflight = False
         if source != _source_key():
             self._schedule_poll(0)
+            return
+        if isinstance(delta, PaymentsUnavailable):
+            self._show_maintenance(delta)
             return
         changes = delta.changes
         if changes.reset:
@@ -1918,6 +1976,8 @@ class PaymentsPage(QWidget):
         self._update_table_summary()
 
     def _source_ready(self) -> bool:
+        if self._in_maintenance():
+            return False
         if self._metadata_source is None or self._metadata_source == _source_key():
             return True
         self.notify("Сеанс или база изменились. Дождитесь обновления оплат.", ToastKind.WARNING)
@@ -1995,6 +2055,8 @@ class PaymentsPage(QWidget):
 
     def restore(self) -> None:
         """Первое открытие страницы: читает базу и напоминает про импорт."""
+        if self._in_maintenance():
+            return
         if self._loaded:
             return
         self._connect()
@@ -2043,7 +2105,8 @@ class PaymentsPage(QWidget):
         Показывается при первом открытии раздела за запуск, пока человек не
         отметил «Больше не показывать». Закрыть окно можно через десять секунд.
         """
-        if self.settings.payment_dds_notice_hidden or not self.isVisible():
+        if (self.settings.payment_dds_notice_hidden or not self.isVisible()
+                or self._in_maintenance()):
             return
         dialog = NoticeDialog(
             "Статья ДДС в заявках на маркетинг",
@@ -2214,7 +2277,13 @@ class PaymentsPage(QWidget):
         Выходной сдвигается на рабочий день — в истории на субботу и
         воскресенье приходится около трёх процентов оплат.
         """
-        rows = store.list_payments(Filter(recipient=recipient)) if recipient else []
+        if self._in_maintenance():
+            return
+        try:
+            rows = store.list_payments(Filter(recipient=recipient)) if recipient else []
+        except transport.PaymentsMaintenance:
+            self._show_maintenance()
+            return
         days = float(terms_days) or planning.payment_terms(rows)
         stats = analytics.supplier_history(recipient, rows) if rows else None
         moment = planning.suggest_date(
@@ -2333,6 +2402,27 @@ def _ink(payment: Payment):
     return marks.ink(color) if color else None
 
 
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+def _maintenance_result(function: Callable[_P, _T]) -> Callable[_P, _T | PaymentsUnavailable]:
+    # Фоновая задача передаёт обычные ошибки строкой. Пауза сервера приходит
+    # отдельным результатом, без распознавания текста уведомления.
+    @wraps(function)
+    def read(*args: _P.args, **kwargs: _P.kwargs) -> _T | PaymentsUnavailable:
+        try:
+            return function(*args, **kwargs)
+        except transport.PaymentsMaintenance:
+            return PaymentsUnavailable.MAINTENANCE
+        except transport.ServerError as error:
+            if isinstance(error, transport.OfflineError) or error.status in (502, 503, 504):
+                return PaymentsUnavailable.CONNECTION
+            raise
+    return read
+
+
+@_maintenance_result
 def _load_all(
     selection: Filter,
     metadata: PaymentMetadata | None = None,
@@ -2375,7 +2465,7 @@ def _load_metadata(backend: Any, direction_data=None) -> PaymentMetadata:
 def _last_import_date(backend: Any) -> date | None:
     try:
         last = backend.last_import()
-    except transport.AuthError:
+    except (transport.AuthError, transport.PaymentsMaintenance):
         raise
     except transport.ServerError:
         return None
@@ -2390,6 +2480,7 @@ def _last_import_date(backend: Any) -> date | None:
     return finished_at.date()
 
 
+@_maintenance_result
 def _load_changes(cursor: Cursor, selection: Filter, metadata: PaymentMetadata,
                   backend: Any) -> PaymentDelta:
     day_changed = metadata.day != date.today()

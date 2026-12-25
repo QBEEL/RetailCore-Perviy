@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from . import db, migrations
 from .version import API_VERSION
@@ -54,21 +54,17 @@ app = FastAPI(
 app.include_router(auth.router)
 app.include_router(ai.router)
 app.include_router(audit.router)
-app.include_router(payment_changes.router)
-app.include_router(payments.router)
-app.include_router(files.router)
-app.include_router(budgets.router)
+for payment_router in (payment_changes.router, payments.router, files.router,
+                       budgets.router, imports.router, recipients.router, sync.router):
+    app.include_router(payment_router, dependencies=[Depends(maintenance.payments_available)])
 app.include_router(claims.router)
 app.include_router(claim_brands.router)
 app.include_router(covers.router)
 app.include_router(dds.router)
 app.include_router(disband.router)
-app.include_router(recipients.router)
-app.include_router(imports.router)
 app.include_router(maintenance.router)
 app.include_router(reports.router)
 app.include_router(suppliers.router)
-app.include_router(sync.router)
 app.include_router(torg.router)
 app.include_router(users.router)
 
