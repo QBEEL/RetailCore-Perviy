@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 from .appdata import APP_NAME, path_to
@@ -17,6 +18,13 @@ MAX_RECENT = 10
 
 # Поля, которые по умолчанию дозаполняются в целевом файле из каталога.
 DEFAULT_FILL_ROLES: tuple[FieldRole, ...] = (FieldRole.EAN, FieldRole.ARTICLE, FieldRole.PRICE)
+
+
+class PaymentHeatmapStyle(StrEnum):
+    BLUE = "blue"
+    GREEN = "green"
+    WARM = "warm"
+    GRAY = "gray"
 
 
 def settings_path() -> str:
@@ -45,6 +53,7 @@ class AppSettings:
     price_sheets: dict[str, str] = field(default_factory=dict)
     supplier_profiles: SupplierProfiles = field(default_factory=SupplierProfiles)
     window_geometry: str = ""
+    dark_mode: bool = False
     window_state: str = ""
     splitter_sizes: list[int] = field(default_factory=list)
     # Боковое меню свёрнуто до колонки иконок — для невысоких и узких экранов.
@@ -64,6 +73,7 @@ class AppSettings:
     # выбраны по истории оплат: шкала в сотнях тысяч красит красным семь дней
     # из десяти и перестаёт что-либо различать.
     payment_levels: list[float] = field(default_factory=lambda: [500_000.0, 1_500_000.0, 3_000_000.0])
+    payment_heatmap_style: PaymentHeatmapStyle = PaymentHeatmapStyle.BLUE
     payment_budget_warn: float = 90.0
     payment_import_reminder: bool = True
     # Панель отбора раскрыта. Свёрнутая освобождает высоту сетке
@@ -142,6 +152,8 @@ class AppSettings:
     # Крестик окна прячет программу в трей, а не закрывает: она продолжает
     # следить за заявками Торг-2. Выйти можно из меню значка или по Ctrl+Q.
     tray_on_close: bool = True
+    keep_tray_icon: bool = False
+    start_in_tray: bool = False
     # Сроки в «Запасе и заказе», в месяцах: на сколько заказывать и когда запаса
     # мало или много. Период выгрузки сюда не входит намеренно: прошлый период
     # на новом файле молча дал бы чужие продажи в месяц.
@@ -291,6 +303,7 @@ class AppSettings:
         )
 
         self.window_geometry = data.get("window_geometry", "")
+        self.dark_mode = data.get("dark_mode") is True
         self.window_state = data.get("window_state", "")
         self.splitter_sizes = [int(v) for v in data.get("splitter_sizes", []) if isinstance(v, int)]
         self.sidebar_collapsed = bool(data.get("sidebar_collapsed", self.sidebar_collapsed))
@@ -313,6 +326,11 @@ class AppSettings:
             values = [float(v) for v in levels if isinstance(v, (int, float)) and float(v) > 0]
             if len(values) == 3:
                 self.payment_levels = sorted(values)
+        try:
+            self.payment_heatmap_style = PaymentHeatmapStyle(
+                data.get("payment_heatmap_style", self.payment_heatmap_style))
+        except ValueError:
+            pass
         self.payment_budget_warn = float(data.get("payment_budget_warn", self.payment_budget_warn))
         self.payment_import_reminder = bool(
             data.get("payment_import_reminder", self.payment_import_reminder))
@@ -369,6 +387,8 @@ class AppSettings:
         self.vpn_server = str(data.get("vpn_server", ""))
         self.ai_consent = bool(data.get("ai_consent", False))
         self.tray_on_close = bool(data.get("tray_on_close", self.tray_on_close))
+        self.keep_tray_icon = data.get("keep_tray_icon") is True
+        self.start_in_tray = data.get("start_in_tray") is True
         for name in ("restock_target", "restock_low", "restock_high"):
             try:
                 value = float(data.get(name, getattr(self, name)))
@@ -423,6 +443,7 @@ class AppSettings:
             "price_sheets": self.price_sheets,
             "supplier_profiles": [p.as_dict() for p in self.supplier_profiles.items],
             "window_geometry": self.window_geometry,
+            "dark_mode": self.dark_mode,
             "window_state": self.window_state,
             "splitter_sizes": self.splitter_sizes,
             "sidebar_collapsed": self.sidebar_collapsed,
@@ -439,6 +460,7 @@ class AppSettings:
             "snapshots_enabled": self.snapshots_enabled,
             "recent_payment_import": self.recent_payment_import,
             "payment_levels": self.payment_levels,
+            "payment_heatmap_style": self.payment_heatmap_style.value,
             "payment_budget_warn": self.payment_budget_warn,
             "payment_import_reminder": self.payment_import_reminder,
             "payment_filters_open": self.payment_filters_open,
@@ -466,6 +488,8 @@ class AppSettings:
             "vpn_server": self.vpn_server,
             "ai_consent": self.ai_consent,
             "tray_on_close": self.tray_on_close,
+            "keep_tray_icon": self.keep_tray_icon,
+            "start_in_tray": self.start_in_tray,
             "restock_target": self.restock_target,
             "restock_low": self.restock_low,
             "restock_high": self.restock_high,

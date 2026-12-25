@@ -299,13 +299,18 @@ class SaleTab(QWidget):
             "обязательной маркировки. Коды не проверяются и в УПД не попадают, "
             "количество можно поправить. Нажмите ещё раз, чтобы вернуть коды")
         self.remove_button.setToolTip("Убрать выбранные товары со всеми их кодами")
-        for button in (self.paste_button, self.file_button, self.undo_button,
-                       self.add_button, self.unmark_button, self.remove_button,
-                       self.clear_button):
+        for button in (self.paste_button, self.file_button, self.undo_button):
             header.addWidget(button)
         body.addLayout(header)
+        goods_actions = QHBoxLayout()
+        goods_actions.setSpacing(9)
+        for button in (self.add_button, self.unmark_button, self.remove_button, self.clear_button):
+            goods_actions.addWidget(button)
+        goods_actions.addStretch(1)
+        body.addLayout(goods_actions)
 
         self.scan_edit = QLineEdit(card)
+        self.scan_edit.setObjectName("MarkingScan")
         self.scan_edit.setPlaceholderText(
             "Наведите сканер на марку — код придёт сюда сам")
         self.scan_edit.setMinimumHeight(38)
@@ -412,7 +417,7 @@ class SaleTab(QWidget):
     def _button(parent: QWidget, text: str, icon: str,
                 handler: Callable[[], None]) -> QPushButton:
         button = QPushButton(text, parent)
-        button.setIcon(icons.icon(icon))
+        button.setIcon(icons.marking_icon(icon))
         button.clicked.connect(lambda _checked=False: handler())
         return button
 
@@ -1350,7 +1355,7 @@ class SellerDialog(QDialog):
         add("patronymic", "Отчество")
         add("position", "Должность", "Например, «Менеджер»; ИП — «Индивидуальный предприниматель»")
         self.from_certificate = QPushButton("Взять из сертификата", self)
-        self.from_certificate.setIcon(icons.icon("certificate"))
+        self.from_certificate.setIcon(icons.marking_icon("certificate"))
         self.from_certificate.setEnabled(bool(thumbprint))
         self.from_certificate.clicked.connect(lambda _checked=False: self._fill_signer())
         form.addRow("", self.from_certificate)

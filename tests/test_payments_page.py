@@ -1,10 +1,4 @@
-"""Вкладка «Оплаты»: перенос оплат на другой день перетаскиванием.
-
-База временная, окно строится по-настоящему. Мышь не двигается — проверяется
-то, что делает страница, когда перенос до неё дошёл: какие оплаты уходят в
-базу, что происходит с оплаченными строками в выделении и о чём спрашивают
-перед переносом дня целиком.
-"""
+"""Календарь оплат и перенос платежей на другой день на временной базе."""
 from __future__ import annotations
 
 import os
@@ -19,11 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QItemSelectionModel
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
 from app.core.payments import Day, Payment, PaymentStatus, data, store
-from app.core.settings import AppSettings
+from app.core.settings import AppSettings, PaymentHeatmapStyle
 from app.ui.widgets.calendar_grid import DayCell, payment_ids, payment_mime
 
 DAY = date(2026, 9, 10)
@@ -53,7 +48,8 @@ def page(application, monkeypatch, tmp_path):
         store.save_payment(Payment(amount=amount, pay_date=DAY, status=status, recipient=name))
 
     toasts: list[tuple[str, object]] = []
-    widget = module.PaymentsPage(AppSettings(), lambda text, kind: toasts.append((text, kind)))
+    settings = AppSettings(_path=str(tmp_path / "settings.json"))
+    widget = module.PaymentsPage(settings, lambda text, kind: toasts.append((text, kind)))
     widget.toasts = toasts
     widget.rows = store.list_payments()
     # Перезагрузка уходит в поток и тянет за собой общую базу: для переноса
@@ -68,6 +64,123 @@ def rows_by_name(name: str) -> Payment:
 
 def ids_of(page, *names: str) -> list[int]:
     return [p.id for p in page.rows if p.recipient in names]
+
+
+def test_тепловая_карта_темнеет_по_сумме_и_совпадает_со_шкалой(page, application):
+    page.year, page.month = DAY.year, DAY.month
+    page.settings.payment_levels = [10_000, 20_000, 30_000]
+    page.rows = [
+        Payment(pay_date=date(2026, 9, day), amount=amount, status=PaymentStatus.PLANNED)
+        for day, amount in enumerate((10_000, 20_000, 30_000, 30_001), start=8)
+    ]
+    page.rows.append(Payment(
+        pay_date=date(2026, 9, 8), amount=50_000, status=PaymentStatus.CANCELLED))
+    page.refresh_calendar()
+    page.resize(1400, 900)
+    page.show()
+    try:
+        application.processEvents()
+        cells = {cell.day: cell for cell in page.grid.cells}
+        backgrounds = []
+        for day in range(7, 12):
+            cell = cells[date(2026, 9, day)]
+            image = cell.grab().toImage()
+            backgrounds.append(image.pixelColor(image.width() // 2, image.height() - 3))
+        lightness = [color.lightness() for color in backgrounds]
+        assert all(a > b for a, b in zip(lightness, lightness[1:]))
+        assert cells[date(2026, 9, 8)].total.text() == "10 тыс"
+
+        labels = {label.text(): label for label in page.legend.findChildren(QLabel)}
+        for caption, color in zip(("≤ 10 000", "≤ 20 000", "≤ 30 000", "> 30 000"),
+                                  backgrounds[1:]):
+            assert f"background: {color.name()}" in labels[caption].styleSheet()
+
+        page.hide()
+        page.settings.payment_levels = [40_000, 50_000, 60_000]
+        page.show()
+        application.processEvents()
+        cell = cells[date(2026, 9, 11)]
+        image = cell.grab().toImage()
+        assert image.pixelColor(image.width() // 2, image.height() - 3) == backgrounds[1]
+    finally:
+        page.close()
+
+
+def test_стиль_карты_из_настроек_сохраняется_и_появляется_в_календаре(
+    page, application, monkeypatch,
+):
+    from app.ui.settings_page import SettingsPage
+
+    monkeypatch.setattr(SettingsPage, "_refresh_snapshots_info", lambda self: None)
+    page.year, page.month = DAY.year, DAY.month
+    page.refresh_calendar()
+    settings_page = SettingsPage(page.settings, lambda *_: None)
+    cell = next(cell for cell in page.grid.cells if cell.day == DAY)
+    blue_cell_style = cell.styleSheet()
+
+    combo = settings_page.heatmap_style
+    combo.setCurrentIndex(combo.findData(PaymentHeatmapStyle.GREEN.value))
+    assert AppSettings.load(page.settings._path).payment_heatmap_style is PaymentHeatmapStyle.GREEN
+
+    page.show()
+    try:
+        application.processEvents()
+        assert cell.styleSheet() != blue_cell_style
+        preview = {label.text(): label for label in settings_page.heatmap_preview.findChildren(QLabel)}
+        legend = {label.text(): label for label in page.legend.findChildren(QLabel)}
+        assert preview["≤ 500 000"].styleSheet() == legend["≤ 500 000"].styleSheet()
+        assert "background: #e8f6ee" in cell.styleSheet()
+    finally:
+        page.close()
+        settings_page.close()
+
+
+def test_аналитика_показывает_расходы_без_блока_рекомендаций(page):
+    page.tabs.setCurrentIndex(2)
+    page._refresh_views()
+    texts = {label.text() for label in page.tabs.currentWidget().findChildren(QLabel)}
+    assert "Подсказки по истории" not in texts
+    assert "Рейтинг поставщиков" in texts
+    assert "Расходы по поставщикам (топ-10)" in texts
+
+
+def test_панель_оплат_появляется_после_щелчка_по_дню(page, application):
+    page.year, page.month = DAY.year, DAY.month
+    page.refresh_calendar()
+    page.resize(1400, 900)
+    page.show()
+    try:
+        application.processEvents()
+        assert not page.day_panel.isVisible()
+        full_width = page.grid.width()
+
+        cell = next(cell for cell in page.grid.cells if cell.day == DAY)
+        QTest.mouseClick(cell, Qt.MouseButton.LeftButton)
+        application.processEvents()
+        assert page.day_panel.isVisible()
+        assert page.grid.width() < full_width
+        assert page.selected_day == DAY
+        assert page.day_list.count() == 4
+
+        empty_cell = next(cell for cell in page.grid.cells if cell.day == TARGET)
+        QTest.mouseClick(empty_cell, Qt.MouseButton.LeftButton)
+        assert page.selected_day == TARGET
+        assert page.day_panel.isVisible()
+        assert page.day_list.count() == 0
+        assert page.day_add.isEnabled()
+
+        QTest.mouseClick(page.day_close, Qt.MouseButton.LeftButton)
+        page.refresh_calendar()
+        application.processEvents()
+        assert page.selected_day is None
+        assert not page.day_panel.isVisible()
+        assert page.grid.width() == full_width
+
+        QTest.mouseClick(cell, Qt.MouseButton.LeftButton)
+        assert page.day_panel.isVisible()
+        assert page.day_list.count() == 4
+    finally:
+        page.close()
 
 
 def test_перенос_выбранных_оплат_меняет_дату_и_статус(page):

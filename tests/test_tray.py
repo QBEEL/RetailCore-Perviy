@@ -43,16 +43,17 @@ def restore_quit_policy(application):
 @pytest.fixture
 def tray_available(monkeypatch: pytest.MonkeyPatch) -> None:
     """В тестовой среде области уведомлений нет — значок объявляется доступным."""
+    monkeypatch.setattr(AppTray, "supported", staticmethod(lambda: True))
     monkeypatch.setattr(AppTray, "available", staticmethod(lambda: True))
 
 
-def _window(settings: AppSettings | None = None):
+def _window(settings: AppSettings | None = None, *, start_in_tray: bool = False):
     from app.ui.main_window import MainWindow
 
     settings = settings or AppSettings(_path="unused.json")
     settings.update_check_auto = False
-    window = MainWindow(settings, offline=True)
-    window.show()
+    window = MainWindow(settings, offline=True, start_in_tray=start_in_tray)
+    window.show_at_startup()
     return window
 
 
@@ -164,6 +165,90 @@ def test_no_system_tray_closes_as_before(application, monkeypatch) -> None:
     assert window.close() is True
 
 
+def test_permanent_icon_does_not_change_close_behavior(application, tray_available, tmp_path) -> None:
+    settings = AppSettings(_path=str(tmp_path / "settings.json"), tray_on_close=False)
+    window = _window(settings)
+    window.settings_page.keep_tray_icon_checkbox.setChecked(True)
+
+    assert window.tray is not None and window.tray.visible
+    assert AppSettings.load(settings._path).keep_tray_icon
+    assert window.close() is True
+    assert not window.tray.visible
+
+
+def test_autostart_opens_hidden_then_returns_to_regular_tray_settings(
+        application, tray_available, tmp_path) -> None:
+    settings = AppSettings(_path=str(tmp_path / "settings.json"), tray_on_close=False)
+    window = _window(settings, start_in_tray=True)
+
+    assert window.isHidden()
+    assert window.tray is not None and window.tray.visible
+    window.tray.open_requested.emit()
+
+    assert window.isVisible()
+    assert not window.tray.visible
+    assert window.close() is True
+
+
+def test_autostart_shows_window_when_tray_unavailable(application, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(AppTray, "available", staticmethod(lambda: False))
+    window = _window(AppSettings(_path=str(tmp_path / "settings.json")), start_in_tray=True)
+
+    assert window.isVisible()
+    assert window.tray is None
+    window.close()
+
+
+def test_autostart_option_and_registry_error(application, monkeypatch, tmp_path) -> None:
+    from app.core import autostart
+
+    monkeypatch.setattr(AppTray, "supported", staticmethod(lambda: True))
+    monkeypatch.setattr(autostart, "enabled", lambda: False)
+    changes = []
+    monkeypatch.setattr(autostart, "set_enabled", changes.append)
+    settings = AppSettings(_path=str(tmp_path / "settings.json"))
+    notices = []
+    page = SettingsPage(settings, lambda text, _kind: notices.append(text))
+
+    assert not page.start_in_tray_checkbox.isEnabled()
+    page.autostart_checkbox.setChecked(True)
+    assert changes == [True]
+    assert page.start_in_tray_checkbox.isEnabled()
+    page.start_in_tray_checkbox.setChecked(True)
+    assert AppSettings.load(settings._path).start_in_tray
+
+    def blocked(_wanted):
+        raise PermissionError("Нет доступа")
+
+    monkeypatch.setattr(autostart, "set_enabled", blocked)
+    page.autostart_checkbox.setChecked(False)
+    assert page.autostart_checkbox.isChecked()
+    assert len(notices) == 1 and "Нет доступа" in notices[0]
+
+    monkeypatch.setattr(autostart, "set_enabled", changes.append)
+    page.autostart_checkbox.setChecked(False)
+    assert changes == [True, False]
+    assert not page.start_in_tray_checkbox.isEnabled()
+
+
+def test_tray_pin_button_opens_windows_taskbar_settings(application, monkeypatch, tmp_path) -> None:
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QPushButton
+    from app.core import autostart
+
+    monkeypatch.setattr(AppTray, "supported", staticmethod(lambda: True))
+    monkeypatch.setattr(autostart, "enabled", lambda: False)
+    urls = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: urls.append(url.toString()) or True)
+    page = SettingsPage(AppSettings(_path=str(tmp_path / "settings.json")), lambda *_: None)
+    button = next(button for button in page.findChildren(QPushButton)
+                  if button.text() == "Закрепить значок у часов…")
+
+    button.click()
+
+    assert urls == ["ms-settings:taskbar"]
+
+
 def test_toggling_option_in_settings_applies_at_once(application, tray_available,
                                                      monkeypatch) -> None:
     monkeypatch.setattr(AppTray, "supported", staticmethod(lambda: True))
@@ -213,6 +298,15 @@ def test_update_restart_is_marked_for_the_new_copy() -> None:
 
 def _name() -> str:
     return f"RetailCore.Test.{uuid.uuid4().hex}"
+
+
+def test_autostart_does_not_activate_existing_copy(application, monkeypatch) -> None:
+    instance = SingleInstance(_name())
+    announced = []
+    monkeypatch.setattr(instance, "_other_running", lambda announce: announced.append(announce) or True)
+
+    assert not instance.claim(announce_existing=False)
+    assert announced == [False]
 
 
 def _wait(condition, timeout: float = 3.0) -> bool:

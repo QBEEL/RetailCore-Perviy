@@ -1,7 +1,7 @@
 """Главное окно: боковая навигация, горячие клавиши, уведомления."""
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtCore import QByteArray, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -101,9 +101,10 @@ def _page_of(widget: QWidget | None) -> QWidget | None:
 
 class MainWindow(QMainWindow):
     def __init__(self, settings: AppSettings, offline: bool = False,
-                 vpn: VpnManager | None = None) -> None:
+                 vpn: VpnManager | None = None, *, start_in_tray: bool = False) -> None:
         super().__init__()
         self.settings = settings
+        self._background_start = start_in_tray
         # Ящик нужен полям выбора файла и кнопкам «Отправить письмом» в
         # глубине разделов: они берут его отсюда, а не по цепочке параметров.
         mail.config.bind(settings)
@@ -149,6 +150,7 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage(
             settings, self.notify, self.pages, self._check_updates_now, vpn,
             self._apply_tray_setting)
+        self.settings_page.theme_changed.connect(self.payments_page.refresh_theme)
         self.admin_page = AdminPage(settings, self.notify, self.pages,
                                     self.payments_page.invalidate)
         self.profile_page = ProfilePage(settings, self.notify, self.pages,
@@ -197,12 +199,12 @@ class MainWindow(QMainWindow):
 
         self.update_checker = UpdateChecker(self)
         self.update_dialog = UpdateDialog(settings, self.update_checker, self)
-        QTimer.singleShot(800, self._show_whats_new)
-        if settings.update_check_auto:
-            QTimer.singleShot(2000, self.update_dialog.run_silent)
         if vpn is not None and vpn.supported:
             self._watch_vpn(vpn)
         self._apply_tray_setting()
+        self._background_start = bool(self._background_start and self.tray and self.tray.visible)
+        if not self._background_start:
+            self._schedule_startup_notices()
 
     def _format_version_text(self, api_version: str = "") -> str:
         resolved = (api_version or "").strip() or "—"
@@ -285,6 +287,11 @@ class MainWindow(QMainWindow):
             return
         self.notify(f"{problem} Системный прокси снят.", ToastKind.WARNING)
         self.settings_page.refresh_vpn()
+
+    def _schedule_startup_notices(self) -> None:
+        QTimer.singleShot(800, self._show_whats_new)
+        if self.settings.update_check_auto:
+            QTimer.singleShot(2000, self.update_dialog.run_silent)
 
     def _show_whats_new(self) -> None:
         """После обновления — список изменений новой версии, один раз.
@@ -372,12 +379,14 @@ class MainWindow(QMainWindow):
 
         self._nav_group = QButtonGroup(bar)
         self._nav_group.setExclusive(True)
+        icon_size = QSize(Metrics.NAV_ICON_SIZE, Metrics.NAV_ICON_SIZE)
         for index, page in enumerate(PAGES):
             button = QPushButton("", bar)
             button.setObjectName("NavButton")
             button.setCheckable(True)
             button.setChecked(index == 0)
-            button.setIcon(icons.icon(page.icon))
+            button.setIcon(icons.navigation_icon(page.icon))
+            button.setIconSize(icon_size)
             button.setToolTip(f"{page.title} ({page.shortcut})")
             button.clicked.connect(lambda _=False, i=index: self.show_page(i))
             self._nav_group.addButton(button, index)
@@ -401,7 +410,8 @@ class MainWindow(QMainWindow):
         self._profile_button = QPushButton("", bar)
         self._profile_button.setObjectName("NavButton")
         self._profile_button.setCheckable(True)
-        self._profile_button.setIcon(icons.icon("admin"))
+        self._profile_button.setIcon(icons.navigation_icon("profile"))
+        self._profile_button.setIconSize(icon_size)
         self._profile_button.setToolTip("Личный кабинет (Ctrl+P)")
         self._profile_button.clicked.connect(lambda: self.show_page(PAGE_PROFILE))
         self._nav_group.addButton(self._profile_button, PAGE_PROFILE)
@@ -444,7 +454,7 @@ class MainWindow(QMainWindow):
             "Развернуть меню (Ctrl+B)" if collapsed else "Свернуть меню (Ctrl+B)")
         for index, page in enumerate(PAGES):
             if button := self._nav_group.button(index):
-                button.setText("" if collapsed else f"  {page.title}")
+                button.setText("" if collapsed else f" {page.title}")
         self._sync_profile_button()
         self._sync_base_button(animate=False)
         # Окно в свёрнутом режиме можно сделать уже: освободившуюся ширину
@@ -503,7 +513,7 @@ class MainWindow(QMainWindow):
         name = transport.session.full_name or transport.session.login
         label = name or "Без сервера"
         collapsed = self.settings.sidebar_collapsed
-        self._profile_button.setText("" if collapsed else f"  {label}")
+        self._profile_button.setText("" if collapsed else f" {label}")
         # В свёрнутом меню имя не видно, а учётку на общей базе перепутать легко.
         self._profile_button.setToolTip(
             f"Личный кабинет: {label} (Ctrl+P)" if collapsed else "Личный кабинет (Ctrl+P)")
@@ -626,7 +636,8 @@ class MainWindow(QMainWindow):
 
     def _apply_tray_setting(self) -> None:
         """Включает или выключает значок по настройке; зовётся и из настроек."""
-        wanted = self.settings.tray_on_close and AppTray.available()
+        can_hide_window = self.settings.tray_on_close or self._background_start
+        wanted = (can_hide_window or self.settings.keep_tray_icon) and AppTray.available()
         if wanted and self.tray is None:
             self.tray = AppTray(self)
             self.tray.open_requested.connect(self.restore_window)
@@ -638,13 +649,21 @@ class MainWindow(QMainWindow):
             else:
                 self.tray.hide()
         # Пока окно можно спрятать, спрятанное окно — не «последнее закрытое».
-        QApplication.setQuitOnLastWindowClosed(not wanted)
+        QApplication.setQuitOnLastWindowClosed(not (wanted and can_hide_window))
+
+    def show_at_startup(self) -> None:
+        if not self._background_start:
+            self.show()
 
     def restore_window(self) -> None:
         """Показывает окно из трея или сворачивания и выводит его вперёд."""
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        if self._background_start:
+            self._background_start = False
+            self._apply_tray_setting()
+            self._schedule_startup_notices()
 
     def quit_application(self) -> None:
         """Настоящий выход: крестик окна его не вызывает, он только прячет окно."""

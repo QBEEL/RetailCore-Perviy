@@ -11,7 +11,7 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QTextDocument
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPalette, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -224,7 +224,10 @@ class HighlightDelegate(QStyledItemDelegate):
         document = QTextDocument()
         document.setDefaultFont(option.font)
         document.setDocumentMargin(0)
-        document.setHtml(_markup(text, spans))
+        role = (QPalette.ColorRole.HighlightedText if option.state & QStyle.StateFlag.State_Selected
+                else QPalette.ColorRole.Text)
+        color = option.palette.color(role).name()
+        document.setHtml(f'<span style="color:{color}">{_markup(text, spans)}</span>')
         # Без переноса: строка таблицы имеет фиксированную высоту, и второй ряд
         # текста выходил бы за её пределы.
         document.setTextWidth(-1)

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from .. import icons
 from ..resources import asset
-from ..theme import Metrics
+from ..theme import Metrics, Palette
 from .common import Subtitle, Title
 
 
@@ -48,24 +48,21 @@ class OrderGame(QWidget):
         self.setObjectName("PaymentsGame")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setStyleSheet(f"""
-            QWidget#PaymentsGame {{ background: white; }}
+            QWidget#PaymentsGame {{ background: {Palette.BG}; }}
             QFrame#PaymentsWarning {{
-                background: {PINK_MIST}; border: 1px solid {PINK_BORDER}; border-radius: 8px;
+                background: {Palette.DANGER_SOFT}; border: 1px solid {Palette.BORDER}; border-radius: 8px;
             }}
-            QFrame#ArcadeInvitation {{ background: #ffffff; border: 1px solid #e6e6e6; border-radius: 8px; }}
-            QLabel#ArcadeTitle {{ color: {INK}; font-size: 32px; font-weight: 600; }}
-            QLabel#PageTitle {{ color: {INK}; }}
-            QLabel#PageSubtitle {{ color: {MUTED}; font-size: 14px; }}
-            QPushButton {{ color: {INK}; background: #ffffff; border: 1px solid #d5d5d5;
-                border-radius: 6px; padding: 8px 14px; }}
-            QPushButton:hover, QPushButton:focus {{ color: #a00068; border-color: {ACCENT}; }}
-            QPushButton:disabled {{ color: #777777; background: #f5f5f5; border-color: #e6e6e6; }}
+            QFrame#ArcadeInvitation {{
+                background: {Palette.SURFACE}; border: 1px solid {Palette.BORDER}; border-radius: 8px;
+            }}
+            QLabel#ArcadeTitle {{ color: {Palette.TEXT}; font-size: 32px; font-weight: 600; }}
+            QLabel#PageSubtitle {{ color: {Palette.TEXT_MUTED}; font-size: 14px; }}
             QPushButton#ArcadePlay {{
                 background: {ACCENT}; border: 1px solid {ACCENT}; color: #13000d;
                 min-width: 100px; padding: 9px 18px; font-weight: 600;
             }}
             QPushButton#ArcadePlay:hover {{ background: #f86ac7; }}
-            QPushButton#ArcadePlay:focus {{ border: 1px solid {INK}; }}
+            QPushButton#ArcadePlay:focus {{ border: 1px solid {Palette.TEXT}; }}
         """)
         root = QVBoxLayout(self)
         root.setContentsMargins(Metrics.PAD + 8, Metrics.PAD + 4, Metrics.PAD + 8, Metrics.PAD)
@@ -76,7 +73,7 @@ class OrderGame(QWidget):
         warning_layout = QHBoxLayout(warning)
         warning_layout.setContentsMargins(18, 16, 18, 16)
         marker = QLabel(warning)
-        marker.setPixmap(icons.icon("warning", "#b90078").pixmap(24, 24))
+        marker.setPixmap(icons.icon("warning", Palette.DANGER).pixmap(24, 24))
         warning_layout.addWidget(marker, 0, Qt.AlignmentFlag.AlignTop)
 
         copy = QVBoxLayout()

@@ -8,14 +8,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from . import APP_TITLE, __version__
-from .core import appdata, updater
+from .core import appdata, autostart, updater
 from .core.settings import AppSettings
 from .core.vpn import VlessError, VpnError, VpnManager, load_link
 from .core.vpn import parse as parse_vless
 from .ui import icons
 from .ui.main_window import MainWindow
 from .ui.single_instance import SingleInstance
-from .ui.theme import STYLESHEET, light_palette
+from .ui.theme import apply_theme
 
 
 def _set_taskbar_identity() -> None:
@@ -42,22 +42,18 @@ def main() -> int:
     app.setApplicationVersion(__version__)
     app.setOrganizationName("RetailCore")
     app.setWindowIcon(icons.app_icon())
-    # Оформление у приложения одно — светлое. Тёмная тема системы до него не
-    # доходит: иначе Qt подставляет тёмную палитру, и всё, что таблица стилей
-    # не закрашивает явно, темнеет (так было на Mac). Схема задаётся до
-    # палитры: она же переключает на светлые системные окна выбора файла.
-    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     app.setStyle("Fusion")
-    app.setPalette(light_palette())
-    app.setStyleSheet(STYLESHEET)
 
     # Вторая копия не стартует: окно первой могло уйти в трей, и человек просто
-    # не видит, что программа уже запущена. Первой отправляется просьба показаться.
+    # не видит, что программа уже запущена. Ручной запуск просит показать окно.
+    launched_at_logon = autostart.STARTUP_FLAG in sys.argv[1:]
     instance = SingleInstance()
-    if not instance.claim(wait_for_previous=updater.RESTART_VARIABLE in os.environ):
+    if not instance.claim(wait_for_previous=updater.RESTART_VARIABLE in os.environ,
+                          announce_existing=not launched_at_logon):
         return 0
 
     settings = AppSettings.load()
+    apply_theme(app, settings.dark_mode)
     _adopt_profiles(settings)
 
     # Туннель поднимается до входа, но сервер оплат он не касается: адрес
@@ -76,9 +72,10 @@ def main() -> int:
         if outcome == Start.QUIT:
             return 0
 
-        window = MainWindow(settings, offline=outcome == Start.OFFLINE, vpn=vpn)
+        window = MainWindow(settings, offline=outcome == Start.OFFLINE, vpn=vpn,
+                            start_in_tray=launched_at_logon and settings.start_in_tray)
         instance.activated.connect(window.restore_window)
-        window.show()
+        window.show_at_startup()
         return app.exec()
     finally:
         vpn.stop()

@@ -76,10 +76,9 @@ _CODE_TEXT_PROPERTIES = (
     QTextFormat.Property.FontFamilies, QTextFormat.Property.FontFamily,
     QTextFormat.Property.FontFixedPitch, QTextFormat.Property.FontPointSize,
 )
-# Цитата и код различаются фоном; у цитаты ещё полоса слева (см. paintEvent).
-_CODE_BACKGROUND = "#f1f5f9"
-_QUOTE_BACKGROUND = Palette.PRIMARY_SOFT
-_QUOTE_BAR = Palette.PRIMARY
+# Полупрозрачные фоны читаются поверх обеих палитр без изменения формата заметки.
+_CODE_BACKGROUND = "#168299b0"
+_QUOTE_BACKGROUND = "#192563eb"
 _QUOTE_BAR_WIDTH = 3
 _LINE_BREAK = " "
 
@@ -465,7 +464,7 @@ class NoteEditor(QTextEdit):
                 painter.fillRect(
                     QRectF(area.left() + block.blockFormat().leftMargin() - 12, area.top(),
                            _QUOTE_BAR_WIDTH, area.height()),
-                    QColor(_QUOTE_BAR))
+                    QColor(Palette.PRIMARY))
             block = block.next()
         painter.end()
 

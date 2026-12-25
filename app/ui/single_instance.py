@@ -35,14 +35,13 @@ class SingleInstance(QObject):
         self._server.newConnection.connect(self._accepted)
 
     def claim(self, wait_for_previous: bool = False,
-              timeout: float = WAIT_FOR_PREVIOUS) -> bool:
+              timeout: float = WAIT_FOR_PREVIOUS, *, announce_existing: bool = True) -> bool:
         """Истина — копия единственная и может работать.
 
-        Ложь — другая уже запущена: ей отправлена просьба показать окно (если
-        мы не ждём её ухода после обновления).
+        Ложь — другая уже запущена. Ручной запуск просит её показать окно.
         """
         deadline = time.monotonic() + timeout
-        while self._other_running(announce=not wait_for_previous):
+        while self._other_running(announce=announce_existing and not wait_for_previous):
             if not wait_for_previous or time.monotonic() >= deadline:
                 return False
             time.sleep(0.2)

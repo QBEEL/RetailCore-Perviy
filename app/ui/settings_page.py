@@ -4,9 +4,10 @@ from __future__ import annotations
 from html import escape
 from typing import Callable
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QGridLayout,
     QHBoxLayout,
@@ -20,10 +21,10 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..core import appdata, changelog, mail, snapshots
+from ..core import appdata, autostart, changelog, mail, snapshots
 from ..core.models import DEFAULT_SEARCH_ROLES, DEFAULT_WEIGHTS, FieldRole, Sheet
 from ..core.payments import LEVEL_PRESETS
-from ..core.settings import DEFAULT_FILL_ROLES, AppSettings
+from ..core.settings import DEFAULT_FILL_ROLES, AppSettings, PaymentHeatmapStyle
 from ..core.vpn import (
     VlessError, VpnManager, load_link, load_subscription, save_link, save_subscription,
     subscription,
@@ -31,8 +32,9 @@ from ..core.vpn import (
 from ..core.vpn import parse as parse_vless
 from . import icons
 from .tasks import run_task
-from .theme import Metrics, Palette
+from .theme import Metrics, Palette, apply_theme
 from .tray import AppTray
+from .widgets.calendar_grid import LevelLegend
 from .widgets.common import Card, Divider, Hint, SectionTitle, Subtitle, Title
 from .widgets.inputs import DecimalInput, NumberInput, SelectBox
 from .widgets.toast import ToastKind
@@ -51,6 +53,8 @@ _FILL_FIELDS: tuple[FieldRole, ...] = (
 
 class SettingsPage(QWidget):
     """Все настройки в одном месте; сохраняются автоматически."""
+
+    theme_changed = Signal()
 
     def __init__(
         self,
@@ -91,6 +95,7 @@ class SettingsPage(QWidget):
         self._body.setContentsMargins(0, 0, 8, 0)
         self._body.setSpacing(Metrics.GAP)
 
+        self._body.addWidget(self._appearance_card())
         self._body.addWidget(self._search_fields_card())
         self._body.addWidget(self._search_behaviour_card())
         self._body.addWidget(self._matching_card())
@@ -111,6 +116,23 @@ class SettingsPage(QWidget):
         outer.addWidget(scroll, 1)
 
     # --- разделы --------------------------------------------------------------
+
+    def _appearance_card(self) -> Card:
+        card = Card(self)
+        body = card.body()
+        body.addWidget(SectionTitle("Оформление", card))
+        self.dark_mode_switch = QCheckBox("Тёмная тема", card)
+        self.dark_mode_switch.setChecked(self.settings.dark_mode)
+        self.dark_mode_switch.toggled.connect(self._set_dark_mode)
+        body.addWidget(self.dark_mode_switch)
+        return card
+
+    def _set_dark_mode(self, checked: bool) -> None:
+        self.settings.dark_mode = checked
+        self.settings.save()
+        apply_theme(QApplication.instance(), checked)
+        self._refresh_heatmap_preview()
+        self.theme_changed.emit()
 
     def _search_fields_card(self) -> Card:
         card = Card(self)
@@ -280,10 +302,31 @@ class SettingsPage(QWidget):
         body = card.body()
         body.addWidget(SectionTitle("Оплаты", card))
         body.addWidget(Hint(
-            "Цвет дня в календаре оплат зависит от суммы за этот день. Значения "
-            "по умолчанию подобраны по вашей истории: медиана дня с оплатами — "
-            "около 1,4 млн, и шкала в сотнях тысяч покрасила бы красным семь "
-            "дней из десяти.", card))
+            "Цвет клетки в календаре показывает сумму оплат за день. "
+            "Значения по умолчанию учитывают историю оплат с медианой около "
+            "1,4 млн ₽ за день.", card))
+
+        style_row = QHBoxLayout()
+        style_label = QLabel("Стиль тепловой карты", card)
+        style_row.addWidget(style_label)
+        self.heatmap_style = SelectBox(card)
+        style_label.setBuddy(self.heatmap_style)
+        for style, name in (
+            (PaymentHeatmapStyle.BLUE, "Синий"),
+            (PaymentHeatmapStyle.GREEN, "Зелёный"),
+            (PaymentHeatmapStyle.WARM, "Тёплый"),
+            (PaymentHeatmapStyle.GRAY, "Монохромный"),
+        ):
+            self.heatmap_style.addItem(name, style.value)
+        self.heatmap_style.setCurrentIndex(
+            self.heatmap_style.findData(self.settings.payment_heatmap_style.value))
+        self.heatmap_style.currentIndexChanged.connect(self._set_heatmap_style)
+        style_row.addWidget(self.heatmap_style)
+        style_row.addStretch(1)
+        body.addLayout(style_row)
+
+        self.heatmap_preview = LevelLegend(card, show_marks=False)
+        body.addWidget(self.heatmap_preview)
 
         preset_row = QHBoxLayout()
         preset_row.addWidget(QLabel("Готовые шкалы", card))
@@ -299,7 +342,7 @@ class SettingsPage(QWidget):
         levels_row = QHBoxLayout()
         levels_row.setSpacing(8)
         self.level_inputs: list[NumberInput] = []
-        captions = ("Зелёный до", "Жёлтый до", "Оранжевый до")
+        captions = ("Уровень 1 до", "Уровень 2 до", "Уровень 3 до")
         for index, caption in enumerate(captions):
             levels_row.addWidget(QLabel(caption, card))
             field = NumberInput(card)
@@ -313,8 +356,6 @@ class SettingsPage(QWidget):
             self.level_inputs.append(field)
         levels_row.addStretch(1)
         body.addLayout(levels_row)
-        self.levels_hint = Hint("", card)
-        body.addWidget(self.levels_hint)
 
         body.addWidget(Divider(card))
         warn_row = QHBoxLayout()
@@ -333,7 +374,7 @@ class SettingsPage(QWidget):
         self.import_reminder.setChecked(self.settings.payment_import_reminder)
         self.import_reminder.toggled.connect(self._set_import_reminder)
         body.addWidget(self.import_reminder)
-        self._refresh_levels_hint()
+        self._refresh_heatmap_preview()
         return card
 
     def _apply_level_preset(self, index: int) -> None:
@@ -356,13 +397,15 @@ class SettingsPage(QWidget):
                 field.blockSignals(False)
         self.settings.payment_levels = [float(v) for v in values]
         self.settings.save()
-        self._refresh_levels_hint()
+        self._refresh_heatmap_preview()
 
-    def _refresh_levels_hint(self) -> None:
-        low, middle, high = self.settings.day_levels
-        self.levels_hint.setText(
-            f"Зелёный до {low:,.0f} ₽ · жёлтый до {middle:,.0f} ₽ · "
-            f"оранжевый до {high:,.0f} ₽ · красный свыше".replace(",", " "))
+    def _set_heatmap_style(self, index: int) -> None:
+        self.settings.payment_heatmap_style = PaymentHeatmapStyle(self.heatmap_style.itemData(index))
+        self.settings.save()
+        self._refresh_heatmap_preview()
+
+    def _refresh_heatmap_preview(self) -> None:
+        self.heatmap_preview.show_levels(self.settings.day_levels, self.settings.payment_heatmap_style)
 
     def _set_budget_warn(self, value: int) -> None:
         self.settings.payment_budget_warn = float(value)
@@ -615,15 +658,64 @@ class SettingsPage(QWidget):
         card = Card(self)
         body = card.body()
         body.addWidget(SectionTitle("Окно программы", card))
+        self.autostart_checkbox = QCheckBox("Запускать RetailCore при входе в Windows", card)
+        try:
+            self.autostart_checkbox.setChecked(autostart.enabled())
+        except OSError:
+            self.autostart_checkbox.setEnabled(False)
+            self.autostart_checkbox.setToolTip("Не удалось прочитать настройки автозапуска Windows.")
+        self.autostart_checkbox.toggled.connect(self._set_autostart)
+        body.addWidget(self.autostart_checkbox)
+
+        self.start_in_tray_checkbox = QCheckBox("При автозапуске сразу сворачивать в трей", card)
+        self.start_in_tray_checkbox.setChecked(self.settings.start_in_tray)
+        self.start_in_tray_checkbox.setEnabled(self.autostart_checkbox.isChecked())
+        self.start_in_tray_checkbox.toggled.connect(self._set_start_in_tray)
+        body.addWidget(self.start_in_tray_checkbox)
+
+        self.keep_tray_icon_checkbox = QCheckBox("Всегда показывать значок в трее", card)
+        self.keep_tray_icon_checkbox.setChecked(self.settings.keep_tray_icon)
+        self.keep_tray_icon_checkbox.setToolTip(
+            "Значок работает, даже если отключено сворачивание в трей при закрытии окна.")
+        self.keep_tray_icon_checkbox.toggled.connect(self._set_keep_tray_icon)
+        body.addWidget(self.keep_tray_icon_checkbox)
+
         self.tray_checkbox = QCheckBox("Сворачивать в трей при закрытии окна", card)
         self.tray_checkbox.setChecked(self.settings.tray_on_close)
         self.tray_checkbox.toggled.connect(self._set_tray_on_close)
         body.addWidget(self.tray_checkbox)
         body.addWidget(Hint(
-            "Крестик прячет окно, а программа продолжает работать и сообщает о "
-            "новых заявках Торг-2. Вернуть окно — щелчок по значку у часов, выйти — "
-            "правая кнопка по значку → «Выйти» или Ctrl+Q.", card))
+            "Щелчок по значку открывает окно. Для выхода выберите «Выйти» в меню "
+            "значка или нажмите Ctrl+Q.", card))
+        pin_button = QPushButton("Закрепить значок у часов…", card)
+        pin_button.setToolTip("Открыть настройки панели задач Windows и включить значок RetailCore")
+        pin_button.clicked.connect(self._open_tray_settings)
+        body.addWidget(pin_button, 0, Qt.AlignmentFlag.AlignLeft)
         return card
+
+    def _set_autostart(self, checked: bool) -> None:
+        try:
+            autostart.set_enabled(checked)
+        except OSError as error:
+            with QSignalBlocker(self.autostart_checkbox):
+                self.autostart_checkbox.setChecked(not checked)
+            self.notify(f"Не удалось изменить автозапуск. {error}", ToastKind.ERROR)
+            return
+        self.start_in_tray_checkbox.setEnabled(checked)
+
+    def _set_start_in_tray(self, checked: bool) -> None:
+        self.settings.start_in_tray = checked
+        self._save()
+
+    def _set_keep_tray_icon(self, checked: bool) -> None:
+        self.settings.keep_tray_icon = checked
+        self._save()
+        if self._on_window_changed is not None:
+            self._on_window_changed()
+
+    def _open_tray_settings(self) -> None:
+        if not QDesktopServices.openUrl(QUrl("ms-settings:taskbar")):
+            self.notify("Не удалось открыть параметры панели задач Windows.", ToastKind.ERROR)
 
     def _set_tray_on_close(self, checked: bool) -> None:
         self.settings.tray_on_close = checked

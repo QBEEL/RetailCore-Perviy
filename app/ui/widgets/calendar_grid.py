@@ -1,17 +1,4 @@
-"""Сетка месяца: суммы и платежи по дням с цветовой индикацией.
-
-Цвет показывает сумму за день, а просрочка — отдельной точкой, не цветом.
-Иначе просроченные тридцать тысяч потерялись бы в зелёном дне, а именно они
-требуют внимания в первую очередь.
-
-Клетка обходится без рамок: сорок две обведённые ячейки складывались в рябь, в
-которой терялось и содержимое, и пометки «сегодня» и «просрочено». День держит
-форму фоном, а пометки — заливкой числа и точкой.
-
-Пороги цвета берутся из настроек. Значения по умолчанию подобраны по истории:
-медиана дня с оплатами — 1,43 млн, и шкала в сотнях тысяч покрасила бы красным
-семь дней из десяти.
-"""
+"""Тепловая карта сумм оплат по дням месяца с порогами из настроек."""
 from __future__ import annotations
 
 import calendar
@@ -34,22 +21,57 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.payments import DEFAULT_DAY_LEVELS, Day, DayLevel, Payment, WEEKDAYS
-from ..theme import Metrics, Palette
+from ...core.settings import PaymentHeatmapStyle
+from ..theme import Metrics, Palette, dark_mode_enabled
 from . import marks
 
-# Цвет уровня: сумма и фон клетки. Зелёный не выделяется вовсе — спокойный
-# день не должен притягивать взгляд.
-LEVEL_COLORS: dict[DayLevel, tuple[str, str]] = {
-    DayLevel.EMPTY: (Palette.BORDER, Palette.SURFACE),
-    DayLevel.LIGHT: (Palette.SUCCESS, "#f0fdf4"),
-    DayLevel.MEDIUM: (Palette.WARNING, "#fffbeb"),
-    DayLevel.HIGH: ("#ea580c", "#fff7ed"),
-    DayLevel.CRITICAL: (Palette.DANGER, "#fef2f2"),
+# Фон темнеет с ростом суммы. Цвет текста подобран к фону каждого уровня.
+HEAT_COLORS: dict[PaymentHeatmapStyle, tuple[tuple[str, str], ...]] = {
+    PaymentHeatmapStyle.BLUE: (
+        ("#174271", "#e8f3ff"), ("#174271", "#bfddff"),
+        ("#102e53", "#82b6f1"), (Palette.TEXT_ON_PRIMARY, "#285b9d"),
+    ),
+    PaymentHeatmapStyle.GREEN: (
+        ("#164737", "#e8f6ee"), ("#164737", "#bbe7ce"),
+        ("#103a2c", "#7bca9f"), (Palette.TEXT_ON_PRIMARY, "#236548"),
+    ),
+    PaymentHeatmapStyle.WARM: (
+        ("#663818", "#fff0df"), ("#663818", "#fbd0a5"),
+        ("#51270c", "#f3a761"), (Palette.TEXT_ON_PRIMARY, "#9b461c"),
+    ),
+    PaymentHeatmapStyle.GRAY: (
+        ("#374151", "#f1f3f5"), ("#374151", "#d8dee5"),
+        ("#233044", "#a8b4c3"), (Palette.TEXT_ON_PRIMARY, "#475569"),
+    ),
+}
+
+# На тёмном фоне рост суммы читается по более ярким оттенкам. Числа и суммы
+# на двух верхних уровнях используют контрастный цвет текста.
+DARK_HEAT_COLORS: dict[PaymentHeatmapStyle, tuple[tuple[str, str], ...]] = {
+    PaymentHeatmapStyle.BLUE: (
+        ("#e5f1ff", "#293f62"), ("#e5f1ff", "#385b8c"),
+        ("#111f36", "#6e9bd7"), ("#111f36", "#a4caff"),
+    ),
+    PaymentHeatmapStyle.GREEN: (
+        ("#e3f7eb", "#254639"), ("#e3f7eb", "#326853"),
+        ("#112b20", "#66ac8a"), ("#112b20", "#9adcb7"),
+    ),
+    PaymentHeatmapStyle.WARM: (
+        ("#fff1e0", "#4e372b"), ("#fff1e0", "#744c32"),
+        ("#332218", "#cc8f5e"), ("#332218", "#ffc28e"),
+    ),
+    PaymentHeatmapStyle.GRAY: (
+        ("#f0f3f8", "#394353"), ("#f0f3f8", "#535f71"),
+        ("#212a38", "#949eae"), ("#212a38", "#c5ceda"),
+    ),
 }
 
 # Сторона кружка с числом дня. Нечётной она быть не должна: радиус считается
 # половиной, и на нечётной кружок выходит скошенным.
 DAY_BADGE = 18
+
+DOT_SIZE = 8
+DOT_STYLE = "background: {}; border: 1px solid white; border-radius: 4px;"
 
 # Сколько цветных точек статей ДДС помещается в клетке. Больше трёх клетка
 # превращалась в гирлянду, а цветов на практике два-три.
@@ -60,6 +82,13 @@ MIME_PAYMENT = "application/x-retailcore-payment"
 # Роли элемента списка дня: что переносим и можно ли это переносить вообще.
 ROLE_PAYMENT_ID = Qt.ItemDataRole.UserRole
 ROLE_MOVABLE = Qt.ItemDataRole.UserRole + 1
+
+
+def _heat_colors(style: PaymentHeatmapStyle, level: DayLevel) -> tuple[str, str]:
+    if level is DayLevel.EMPTY:
+        return Palette.TEXT_MUTED, Palette.SURFACE
+    colors = DARK_HEAT_COLORS if dark_mode_enabled() else HEAT_COLORS
+    return colors[style][level.value - 1]
 
 
 def payments_count(count: int) -> str:
@@ -167,9 +196,8 @@ class DayCell(QFrame):
         # Просрочка — точкой. Цвет в клетке занят суммой дня, а красить им ещё
         # и просрочку значило бы путать «много денег» с «пропустили срок».
         self.alert = QLabel("", self)
-        self.alert.setFixedSize(6, 6)
-        self.alert.setStyleSheet(
-            f"background: {Palette.DANGER}; border-radius: 3px;")
+        self.alert.setFixedSize(DOT_SIZE, DOT_SIZE)
+        self.alert.setStyleSheet(DOT_STYLE.format(Palette.DANGER))
         self.alert.hide()
         head.addWidget(self.alert)
 
@@ -177,9 +205,8 @@ class DayCell(QFrame):
         # повод присмотреться. День стал тяжелее или легче не потому, что так
         # пришло из 1С, и это должно быть видно, не открывая каждую оплату.
         self.changed = QLabel("", self)
-        self.changed.setFixedSize(6, 6)
-        self.changed.setStyleSheet(
-            f"background: {Palette.WARNING}; border-radius: 3px;")
+        self.changed.setFixedSize(DOT_SIZE, DOT_SIZE)
+        self.changed.setStyleSheet(DOT_STYLE.format(Palette.WARNING))
         self.changed.hide()
         head.addWidget(self.changed)
 
@@ -188,16 +215,15 @@ class DayCell(QFrame):
         # Заявка из 1С без плана в приложении — точкой Palette.INFO: этого цвета
         # нет ни среди цветов статей, ни среди точек просрочки и правки суммы.
         self.unplanned = QLabel("", self)
-        self.unplanned.setFixedSize(6, 6)
-        self.unplanned.setStyleSheet(
-            f"background: {Palette.INFO}; border-radius: 3px;")
+        self.unplanned.setFixedSize(DOT_SIZE, DOT_SIZE)
+        self.unplanned.setStyleSheet(DOT_STYLE.format(Palette.INFO))
         self.unplanned.hide()
         head.addWidget(self.unplanned)
 
         self.mark_dots: list[QLabel] = []
         for _ in range(MARK_DOTS):
             dot = QLabel("", self)
-            dot.setFixedSize(6, 6)
+            dot.setFixedSize(DOT_SIZE, DOT_SIZE)
             dot.hide()
             head.addWidget(dot)
             self.mark_dots.append(dot)
@@ -209,7 +235,6 @@ class DayCell(QFrame):
 
         self.detail = QLabel("", self)
         self.detail.setObjectName("Hint")
-        self.detail.setStyleSheet(f"color: {Palette.TEXT_MUTED}; font-size: 11px;")
         layout.addWidget(self.detail)
         layout.addStretch(1)
 
@@ -219,6 +244,7 @@ class DayCell(QFrame):
         data: Day | None,
         *,
         levels: tuple[float, float, float] = DEFAULT_DAY_LEVELS,
+        heatmap_style: PaymentHeatmapStyle = PaymentHeatmapStyle.BLUE,
         today: date | None = None,
         muted: bool = False,
     ) -> None:
@@ -238,10 +264,10 @@ class DayCell(QFrame):
             return
 
         level = data.level(levels) if data is not None else DayLevel.EMPTY
-        accent, background = LEVEL_COLORS[level]
+        foreground, background = _heat_colors(heatmap_style, level)
         weekend = day.weekday() >= 5
         if muted:
-            background = Palette.SURFACE_ALT
+            foreground, background = Palette.TEXT_FAINT, Palette.SURFACE_ALT
         elif weekend and level is DayLevel.EMPTY:
             background = Palette.SURFACE_ALT
 
@@ -250,19 +276,22 @@ class DayCell(QFrame):
             f" border-radius: {Metrics.RADIUS_SM}px; }}")
         self.setStyleSheet(self._style)
 
-        colour = Palette.TEXT_FAINT if muted else (
-            Palette.TEXT_MUTED if weekend else Palette.TEXT)
+        number_color = foreground
+        if level is DayLevel.EMPTY and not (muted or weekend):
+            number_color = Palette.TEXT
         self.number.setText(str(day.day))
         if today is not None and day == today and not muted:
             # Сегодня — заливкой числа, а не рамкой вокруг клетки: рамка спорила
             # с соседними клетками за внимание и ломала ровность сетки.
+            badge_background = Palette.PRIMARY_PRESSED if dark_mode_enabled() else Palette.PRIMARY
             self.number.setStyleSheet(
                 f"font-size: 11px; font-weight: 700;"
-                f" color: {Palette.TEXT_ON_PRIMARY}; background: {Palette.PRIMARY};"
+                f" color: {Palette.TEXT_ON_PRIMARY}; background: {badge_background};"
+                f" border: 1px solid {Palette.SURFACE};"
                 f" border-radius: {DAY_BADGE // 2}px;")
         else:
             self.number.setStyleSheet(
-                f"font-size: 12px; font-weight: 600; color: {colour};"
+                f"font-size: 12px; font-weight: 600; color: {number_color};"
                 " background: transparent;")
 
         self.alert.setVisible(bool(data is not None and data.overdue and not muted))
@@ -279,7 +308,8 @@ class DayCell(QFrame):
         self.total.setText(money(data.total, short=True))
         self.total.setStyleSheet(
             f"font-size: 12px; font-weight: 600;"
-            f" color: {Palette.TEXT_FAINT if muted else LEVEL_COLORS[level][0]};")
+            f" color: {foreground};")
+        self.detail.setStyleSheet(f"color: {foreground}; font-size: 11px;")
         names = [p.title for p in data.payments[:2]]
         if data.count > 2:
             names.append(f"ещё {data.count - 2}")
@@ -296,7 +326,7 @@ class DayCell(QFrame):
                     colors.append(color)
         for index, dot in enumerate(self.mark_dots):
             if index < len(colors):
-                dot.setStyleSheet(f"background: {colors[index].name()}; border-radius: 3px;")
+                dot.setStyleSheet(DOT_STYLE.format(colors[index].name()))
                 dot.show()
             else:
                 dot.hide()
@@ -392,6 +422,7 @@ class MonthGrid(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.levels = DEFAULT_DAY_LEVELS
+        self.heatmap_style = PaymentHeatmapStyle.BLUE
         # Подложка темнее клеток: без неё белые клетки лежали на почти белом
         # фоне страницы и сливались с ним в одно поле. Края дней теперь держат
         # промежутки между плитками, а не рамка вокруг каждой.
@@ -429,11 +460,13 @@ class MonthGrid(QWidget):
         days: dict[date, Day],
         *,
         levels: tuple[float, float, float] | None = None,
+        heatmap_style: PaymentHeatmapStyle = PaymentHeatmapStyle.BLUE,
         today: date | None = None,
     ) -> None:
         """Раскладывает месяц. Дни соседних месяцев показываются приглушённо."""
         if levels is not None:
             self.levels = levels
+        self.heatmap_style = heatmap_style
         moment = today or date.today()
         first = date(year, month, 1)
         # Сетка начинается с понедельника недели, в которую попало первое число.
@@ -444,6 +477,7 @@ class MonthGrid(QWidget):
                 day,
                 days.get(day),
                 levels=self.levels,
+                heatmap_style=self.heatmap_style,
                 today=moment,
                 muted=day.month != month,
             )
@@ -495,42 +529,66 @@ class DayPaymentList(QListWidget):
 
 
 class LevelLegend(QWidget):
-    """Подпись к цветовой шкале — иначе цвета приходится угадывать."""
+    """Образцы заливки тепловой карты и обозначения пометок."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, show_marks: bool = True) -> None:
         super().__init__(parent)
-        self._layout = QGridLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(10)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        caption = QLabel("Сумма за день, ₽", self)
+        caption.setObjectName("Hint")
+        layout.addWidget(caption)
         self._labels: list[QLabel] = []
-        for index in range(4):
+        for _ in range(4):
             label = QLabel("", self)
-            label.setStyleSheet("font-size: 11px;")
-            self._layout.addWidget(label, 0, index)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(label)
             self._labels.append(label)
-        # Точки в клетке — тоже часть шкалы: без подписи жёлтую точку правки
-        # легко принять за ещё один уровень суммы.
-        for index, (colour, caption, hint) in enumerate((
+        layout.addStretch(1)
+        if not show_marks:
+            return
+        for colour, title, hint in (
             (Palette.DANGER, "просрочка", "В дне есть просроченная оплата"),
             (Palette.WARNING, "сумма изменена",
              "Сумму оплаты поменял менеджер или администратор — "
              "прежняя видна в подсказке дня и в таблице"),
-        ), start=4):
-            mark = QLabel(f"• {caption}", self)
-            mark.setStyleSheet(f"font-size: 11px; color: {colour};")
+        ):
+            mark = QWidget(self)
             mark.setToolTip(hint)
-            self._layout.addWidget(mark, 0, index)
-        self._layout.setColumnStretch(6, 1)
+            mark_layout = QHBoxLayout(mark)
+            mark_layout.setContentsMargins(0, 0, 0, 0)
+            mark_layout.setSpacing(4)
+            dot = QLabel("●", mark)
+            dot.setStyleSheet(f"font-size: 10px; color: {colour};")
+            mark_layout.addWidget(dot)
+            label = QLabel(title, mark)
+            label.setObjectName("Hint")
+            mark_layout.addWidget(label)
+            layout.addWidget(mark)
 
-    def show_levels(self, levels: tuple[float, float, float]) -> None:
+    def show_levels(
+        self, levels: tuple[float, float, float], style: PaymentHeatmapStyle,
+    ) -> None:
         low, middle, high = levels
-        captions = [
-            (DayLevel.LIGHT, f"до {money(low, short=True)}"),
-            (DayLevel.MEDIUM, f"до {money(middle, short=True)}"),
-            (DayLevel.HIGH, f"до {money(high, short=True)}"),
-            (DayLevel.CRITICAL, f"свыше {money(high, short=True)}"),
-        ]
-        for label, (level, caption) in zip(self._labels, captions):
-            colour = LEVEL_COLORS[level][0]
-            label.setText(f"● {caption}")
-            label.setStyleSheet(f"font-size: 11px; color: {colour}; font-weight: 600;")
+        ranges = (
+            (DayLevel.LIGHT, 0, low),
+            (DayLevel.MEDIUM, low, middle),
+            (DayLevel.HIGH, middle, high),
+            (DayLevel.CRITICAL, high, None),
+        )
+        for label, (level, lower, upper) in zip(self._labels, ranges):
+            foreground, background = _heat_colors(style, level)
+            if upper is None:
+                threshold = money(lower).removesuffix(",00")
+                label.setText(f"> {threshold}")
+                label.setToolTip(f"Свыше {money(lower)} ₽")
+            else:
+                threshold = money(upper).removesuffix(",00")
+                label.setText(f"≤ {threshold}")
+                lower_text = money(lower) if lower else "0"
+                label.setToolTip(f"Свыше {lower_text} ₽, до {money(upper)} ₽ включительно")
+            label.setStyleSheet(
+                f"font-size: 11px; font-weight: 600; padding: 3px 8px;"
+                f" color: {foreground}; background: {background};"
+                f" border-radius: {Metrics.RADIUS_SM}px;")

@@ -245,6 +245,24 @@ def _settle(application) -> None:
         application.processEvents()
 
 
+def test_панель_инструментов_переключается_кнопкой_и_из_кода(application, tmp_path, stub):
+    from app.ui.marking_page import CHECK_TAB, RECONCILE_TAB, SETS_TAB, TAB_SUBTITLES
+
+    page = _page(application, tmp_path, restore=False)
+    buttons = page.tools.buttons()
+    assert len(buttons) == page.tabs.count() == 8
+    assert all(not button.icon().isNull() for button in buttons)
+    assert page.tools.checkedId() == CHECK_TAB
+
+    page.tools.button(RECONCILE_TAB).click()
+    assert page.tabs.currentIndex() == RECONCILE_TAB
+    assert page.subtitle.text() == TAB_SUBTITLES[RECONCILE_TAB]
+
+    page.tabs.setCurrentIndex(SETS_TAB)
+    assert page.tools.checkedId() == SETS_TAB
+    assert page.subtitle.text() == TAB_SUBTITLES[SETS_TAB]
+
+
 def test_marking_opens_without_video_instruction(application, tmp_path):
     from PySide6.QtWidgets import QDialog, QPushButton
 
@@ -510,17 +528,20 @@ def test_до_входа_в_заголовке_сказано_что_входа_
 
     text = page.identity_badge.text()
 
-    assert text.startswith("Вход не выполнен") and Contour.SANDBOX.title in text
+    assert text == "Не вошли"
+    assert page.contour_badge.text() == Contour.SANDBOX.title
 
 
-def test_до_входа_показано_под_кем_вход_будет(application, tmp_path, stub):
+def test_до_входа_организация_и_инн_доступны_в_подсказке(application, tmp_path, stub):
     page = _page(application, tmp_path)
     page.settings.marking_inn = "2536000000"
     page.settings.marking_organisation = "ООО «Ромашка»"
 
     page._sync_state()
 
-    assert "будет под: ООО «Ромашка» · ИНН 2536000000" in page.identity_badge.text()
+    assert page.identity_badge.text() == "Не вошли"
+    assert "Выбрана организация: ООО «Ромашка»\nИНН 2536000000" in page.identity_badge.toolTip()
+    assert not page.identity_badge.wordWrap()
 
 
 def test_после_входа_видно_организацию_инн_и_контур_на_любой_вкладке(
@@ -533,20 +554,22 @@ def test_после_входа_видно_организацию_инн_и_ко�
 
     text = page.identity_badge.text()
 
-    assert text == "Вход: ООО «Ромашка» · ИНН 2536000000 · " + Contour.SANDBOX.title
+    assert text == "Вход выполнен"
+    assert "Организация: ООО «Ромашка»\nИНН 2536000000" in page.identity_badge.toolTip()
     # Плашка стоит в заголовке страницы, а не внутри вкладки, — видна везде.
     for tab in (WITHDRAWAL_TAB, SALE_TAB):
         page.tabs.setCurrentIndex(tab)
         assert page.identity_badge.text() == text
+        assert page.contour_badge.text() == Contour.SANDBOX.title
         assert not page.tabs.widget(tab).isAncestorOf(page.identity_badge)
 
 
-def test_вошли_плашка_зелёная_не_вошли_красная(application, tmp_path, stub):
+def test_плашка_входа_нейтральная_до_входа_зелёная_после(application, tmp_path, stub):
     from app.ui.theme import Palette
 
     _, state = stub
     page = _page(application, tmp_path)
-    assert Palette.DANGER in page.identity_badge.styleSheet()
+    assert Palette.TEXT_MUTED in page.identity_badge.styleSheet()
     assert Palette.SUCCESS not in page.identity_badge.styleSheet()
 
     state["signed"] = True
@@ -556,7 +579,7 @@ def test_вошли_плашка_зелёная_не_вошли_красная(a
     assert Palette.DANGER not in page.identity_badge.styleSheet()
 
 
-def test_боевой_контур_назван_в_плашке_и_тоже_зелёный_при_входе(
+def test_боевой_контур_отмечен_отдельно_от_статуса_входа(
         application, tmp_path, stub):
     from app.ui.theme import Palette
 
@@ -567,21 +590,22 @@ def test_боевой_контур_назван_в_плашке_и_тоже_зе
                                inn="2536000000")
     page = _page(application, tmp_path)
 
-    assert Contour.PRODUCTION.title in page.identity_badge.text()
+    assert page.contour_badge.text() == Contour.PRODUCTION.title
+    assert Palette.WARNING in page.contour_badge.styleSheet()
     assert Palette.SUCCESS in page.identity_badge.styleSheet()
 
 
 def test_плашка_следует_за_входом_и_выходом(application, tmp_path, stub):
     _, state = stub
     page = _page(application, tmp_path)
-    assert page.identity_badge.text().startswith("Вход не выполнен")
+    assert page.identity_badge.text() == "Не вошли"
 
     state["signed"] = True
     page._sync_state()
-    assert page.identity_badge.text().startswith("Вход: ООО «Ромашка»")
+    assert page.identity_badge.text() == "Вход выполнен"
 
     page.sign_out()
-    assert page.identity_badge.text().startswith("Вход не выполнен")
+    assert page.identity_badge.text() == "Не вошли"
 
 
 def test_в_плашке_виден_профиль_суз(application, tmp_path, stub):
@@ -591,7 +615,7 @@ def test_в_плашке_виден_профиль_суз(application, tmp_path,
     state["profiles"] = {Contour.SANDBOX: {"ИП Саух": suz.Profile("ИП Саух", SUZ)}}
     page = _page(application, tmp_path)
 
-    assert page.identity_badge.text().endswith("СУЗ: ИП Саух")
+    assert "СУЗ: ИП Саух" in page.identity_badge.toolTip()
 
 
 def test_вход_запоминает_сертификат(application, tmp_path, stub):
@@ -640,7 +664,7 @@ def test_вход_под_марией_переключает_суз_на_мар�
     assert state["suz"][Contour.SANDBOX] == MARIA_SUZ
     assert page.suz_profile_box.currentText() == "Мария"
     assert any("«Мария»" in text for text in toasts)
-    assert "СУЗ: Мария" in page.identity_badge.text()
+    assert "СУЗ: Мария" in page.identity_badge.toolTip()
 
 
 def test_суз_уже_на_нужной_организации_не_переключается(application, tmp_path, stub):

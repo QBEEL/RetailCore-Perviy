@@ -11,6 +11,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 
 from ...core.payments import dds
+from ..theme import dark_mode_enabled
 
 DOT_SIZE = 8
 
@@ -74,5 +75,7 @@ def tint(color: QColor) -> QColor:
 
 
 def ink(color: QColor) -> QColor:
-    """Цвет подписи: темнее кружка, чтобы читаться на подсвеченной строке."""
+    """Контрастная подпись на подсвеченной строке."""
+    if dark_mode_enabled():
+        return QColor.fromRgbF(*(channel * 0.55 + 0.45 for channel in color.getRgbF()[:3]))
     return color.darker(135)

@@ -1,9 +1,12 @@
-"""Дизайн-токены и таблица стилей. Светлая тема, единая для всего приложения."""
+"""Цветовые токены и оформление приложения."""
 from __future__ import annotations
 
+import re
 import sys
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtWidgets import QApplication
 
 from .resources import asset_url
 
@@ -44,6 +47,77 @@ class Palette:
     HIGHLIGHT = "#fde68a"
 
 
+_LIGHT_COLORS = {name: color for name, color in vars(Palette).items() if name.isupper()}
+_DARK_COLORS = {
+    **_LIGHT_COLORS,
+    "BG": "#131b28",
+    "SURFACE": "#1c2737",
+    "SURFACE_ALT": "#243246",
+    "BORDER": "#34455c",
+    "BORDER_STRONG": "#52647c",
+    "TEXT": "#ebf0f8",
+    "TEXT_MUTED": "#aebbd0",
+    "TEXT_FAINT": "#899ab2",
+    "PRIMARY": "#86b4ff",
+    "PRIMARY_HOVER": "#4779cd",
+    "PRIMARY_PRESSED": "#2e569d",
+    "PRIMARY_SOFT": "#243d61",
+    "SUCCESS": "#65d6a0",
+    "SUCCESS_SOFT": "#203b33",
+    "WARNING": "#f6be69",
+    "WARNING_SOFT": "#433425",
+    "DANGER": "#ff9298",
+    "DANGER_SOFT": "#472c36",
+    "INFO": "#77d4e7",
+    "INFO_SOFT": "#213e4b",
+    "SELECTION": "#2b466e",
+    "HIGHLIGHT": "#57431e",
+}
+_QSS_COLOR = re.compile(r"(?P<foreground>(?<![\w-])color:\s*)?(?P<hex>#[0-9a-f]{6})\b", re.I)
+
+
+def dark_mode_enabled() -> bool:
+    return Palette.BG == _DARK_COLORS["BG"]
+
+
+def themed_color(color: str) -> str:
+    """Разрешает цвет из словаря, созданного до чтения пользовательской темы."""
+    return _DARK_ACCENTS.get(color, color) if dark_mode_enabled() else color
+
+
+_DARK_ACCENTS = {
+    _LIGHT_COLORS[name]: _DARK_COLORS[name]
+    for name in ("PRIMARY", "SUCCESS", "WARNING", "DANGER", "INFO", "TEXT_MUTED", "TEXT_FAINT")
+}
+
+
+def apply_theme(app: QApplication, dark: bool) -> None:
+    """Обновляет палитру Qt и локальные стили уже открытых страниц."""
+    previous = _DARK_COLORS if dark_mode_enabled() else _LIGHT_COLORS
+    colors = _DARK_COLORS if dark else _LIGHT_COLORS
+    replacements = {old: colors[name] for name, old in previous.items() if old != colors[name]}
+
+    def replace_color(match: re.Match[str]) -> str:
+        value = match["hex"]
+        foreground = match["foreground"] or ""
+        # Белый текст у залитых кнопок и пометок одинаков в обеих темах.
+        if foreground and value.lower() == _LIGHT_COLORS["TEXT_ON_PRIMARY"]:
+            return match[0]
+        return foreground + replacements.get(value.lower(), value)
+
+    for name, color in colors.items():
+        setattr(Palette, name, color)
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
+    app.setPalette(_qt_palette(colors, dark))
+    app.setStyleSheet(_stylesheet())
+    if replacements:
+        for widget in app.allWidgets():
+            old_style = widget.styleSheet()
+            new_style = _QSS_COLOR.sub(replace_color, old_style)
+            if old_style != new_style:
+                widget.setStyleSheet(new_style)
+
+
 class Metrics:
     RADIUS = 10
     RADIUS_SM = 6
@@ -53,6 +127,7 @@ class Metrics:
     ROW_HEIGHT = 34
     SIDEBAR_WIDTH = 212
     SIDEBAR_COLLAPSED_WIDTH = 64
+    NAV_ICON_SIZE = 24
 
 
 STATUS_COLORS: dict[str, tuple[str, str]] = {
@@ -94,44 +169,47 @@ def small_font() -> QFont:
 
 
 def light_palette() -> QPalette:
-    """Палитра из тех же токенов, что и таблица стилей.
+    return _qt_palette(_LIGHT_COLORS, False)
 
-    Таблица стилей закрашивает не всё: страницы вкладок, области прокрутки и
-    виджеты, которые рисуются сами, берут фон из палитры. Без своей палитры Qt
-    отдаёт системную, и на Mac с тёмным оформлением «Календарь» и «Таблица»
-    становились чёрными с тёмным текстом поверх.
-    """
+
+def _qt_palette(colors: dict[str, str], dark: bool) -> QPalette:
     palette = QPalette()
-    roles = {
-        QPalette.ColorRole.Window: Palette.BG,
-        QPalette.ColorRole.WindowText: Palette.TEXT,
-        QPalette.ColorRole.Base: Palette.SURFACE,
-        QPalette.ColorRole.AlternateBase: Palette.SURFACE_ALT,
-        QPalette.ColorRole.Text: Palette.TEXT,
-        QPalette.ColorRole.PlaceholderText: Palette.TEXT_FAINT,
-        QPalette.ColorRole.Button: Palette.SURFACE,
-        QPalette.ColorRole.ButtonText: Palette.TEXT,
-        QPalette.ColorRole.BrightText: Palette.TEXT_ON_PRIMARY,
-        QPalette.ColorRole.ToolTipBase: Palette.TEXT,
-        QPalette.ColorRole.ToolTipText: Palette.SURFACE,
-        QPalette.ColorRole.Highlight: Palette.SELECTION,
-        QPalette.ColorRole.HighlightedText: Palette.TEXT,
-        QPalette.ColorRole.Link: Palette.PRIMARY,
-        QPalette.ColorRole.Light: Palette.SURFACE,
-        QPalette.ColorRole.Midlight: Palette.SURFACE_ALT,
-        QPalette.ColorRole.Mid: Palette.BORDER_STRONG,
-        QPalette.ColorRole.Dark: Palette.TEXT_FAINT,
-        QPalette.ColorRole.Shadow: Palette.TEXT_MUTED,
+    roles: dict[QPalette.ColorRole, str] = {
+        QPalette.ColorRole.Window: "BG",
+        QPalette.ColorRole.WindowText: "TEXT",
+        QPalette.ColorRole.Base: "SURFACE",
+        QPalette.ColorRole.AlternateBase: "SURFACE_ALT",
+        QPalette.ColorRole.Text: "TEXT",
+        QPalette.ColorRole.PlaceholderText: "TEXT_FAINT",
+        QPalette.ColorRole.Button: "SURFACE",
+        QPalette.ColorRole.ButtonText: "TEXT",
+        QPalette.ColorRole.BrightText: "TEXT_ON_PRIMARY",
+        QPalette.ColorRole.ToolTipBase: "SURFACE_ALT" if dark else "TEXT",
+        QPalette.ColorRole.ToolTipText: "TEXT" if dark else "SURFACE",
+        QPalette.ColorRole.Highlight: "SELECTION",
+        QPalette.ColorRole.HighlightedText: "TEXT",
+        QPalette.ColorRole.Link: "PRIMARY",
+        QPalette.ColorRole.Light: "SURFACE",
+        QPalette.ColorRole.Midlight: "SURFACE_ALT",
+        QPalette.ColorRole.Mid: "BORDER_STRONG",
+        QPalette.ColorRole.Dark: "TEXT_FAINT",
+        QPalette.ColorRole.Shadow: "TEXT_MUTED",
     }
     for role, color in roles.items():
-        palette.setColor(role, QColor(color))
+        palette.setColor(role, QColor(colors[color]))
     for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
                  QPalette.ColorRole.ButtonText):
-        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(Palette.TEXT_FAINT))
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(colors["TEXT_FAINT"]))
     return palette
 
 
-STYLESHEET = f"""
+def _stylesheet() -> str:
+    dark = dark_mode_enabled()
+    primary_fill = "#3268c1" if dark else Palette.PRIMARY
+    success_fill = "#267651" if dark else Palette.SUCCESS
+    tooltip_fill = Palette.SURFACE_ALT if dark else Palette.TEXT
+    tooltip_text = Palette.TEXT if dark else Palette.SURFACE
+    return f"""
 * {{
     font-family: {_UI_FONTS};
     font-size: 13px;
@@ -190,7 +268,7 @@ QPushButton#NavButton {{
     background: transparent;
     border: none;
     border-radius: {Metrics.RADIUS_SM}px;
-    padding: 10px 12px;
+    padding: 6px 8px;
     text-align: left;
     font-size: 13px;
     font-weight: 500;
@@ -205,9 +283,49 @@ QPushButton#NavButton:checked {{
 
 /* Свёрнутое меню: подписей нет, иконка стоит по центру кнопки. */
 QWidget#Sidebar[collapsed="true"] QPushButton#NavButton {{
-    padding: 10px 0;
+    padding: 6px 0;
     text-align: center;
 }}
+
+QLabel#MarkingEmblem {{
+    background: {Palette.PRIMARY_SOFT};
+    border-radius: {Metrics.RADIUS}px;
+}}
+QPushButton#MarkingTool {{
+    min-height: 28px;
+    padding: 6px 10px;
+    text-align: left;
+    background: {Palette.SURFACE};
+    border: 1px solid {Palette.BORDER};
+    border-radius: {Metrics.RADIUS}px;
+}}
+QPushButton#MarkingTool:hover {{
+    background: {Palette.SURFACE_ALT};
+    border-color: {Palette.BORDER_STRONG};
+}}
+QPushButton#MarkingTool:checked {{
+    background: {Palette.PRIMARY_SOFT};
+    border-color: {Palette.PRIMARY};
+    font-weight: 600;
+}}
+QPushButton#MarkingTool:focus {{ border-color: {Palette.PRIMARY}; }}
+QTabWidget#MarkingContent::pane {{ border: none; }}
+QPlainTextEdit#MarkingText, QLineEdit#MarkingScan {{
+    background: {Palette.SURFACE_ALT};
+    border: 1px solid {Palette.BORDER_STRONG};
+    border-radius: {Metrics.RADIUS}px;
+    padding: 8px;
+    selection-background-color: {Palette.SELECTION};
+}}
+QPlainTextEdit#MarkingText:focus, QLineEdit#MarkingScan:focus {{
+    background: {Palette.SURFACE};
+    border-color: {Palette.PRIMARY};
+}}
+QFrame#MarkingMetric {{
+    background: {Palette.SURFACE_ALT};
+    border-radius: {Metrics.RADIUS}px;
+}}
+
 QToolButton#SidebarToggle {{
     background: transparent;
     border: none;
@@ -241,23 +359,23 @@ QPushButton:pressed {{ background: {Palette.BORDER}; }}
 QPushButton:disabled {{ color: {Palette.TEXT_FAINT}; background: {Palette.SURFACE_ALT}; }}
 
 QPushButton#Primary {{
-    background: {Palette.PRIMARY};
-    border: 1px solid {Palette.PRIMARY};
+    background: {primary_fill};
+    border: 1px solid {primary_fill};
     color: {Palette.TEXT_ON_PRIMARY};
     font-weight: 600;
 }}
 QPushButton#Primary:hover {{ background: {Palette.PRIMARY_HOVER}; border-color: {Palette.PRIMARY_HOVER}; }}
 QPushButton#Primary:pressed {{ background: {Palette.PRIMARY_PRESSED}; }}
-QPushButton#Primary:disabled {{ background: {Palette.BORDER_STRONG}; border-color: {Palette.BORDER_STRONG}; color: {Palette.SURFACE}; }}
+QPushButton#Primary:disabled {{ background: {Palette.BORDER}; border-color: {Palette.BORDER}; color: {Palette.TEXT_FAINT}; }}
 
 QPushButton#Success {{
-    background: {Palette.SUCCESS}; border-color: {Palette.SUCCESS};
+    background: {success_fill}; border-color: {success_fill};
     color: {Palette.TEXT_ON_PRIMARY}; font-weight: 600;
 }}
 QPushButton#Success:hover {{ background: #15803d; border-color: #15803d; }}
-QPushButton#Success:disabled {{ background: {Palette.BORDER_STRONG}; border-color: {Palette.BORDER_STRONG}; color: {Palette.SURFACE}; }}
+QPushButton#Success:disabled {{ background: {Palette.BORDER}; border-color: {Palette.BORDER}; color: {Palette.TEXT_FAINT}; }}
 
-QPushButton#Danger {{ color: {Palette.DANGER}; border-color: #fecaca; }}
+QPushButton#Danger {{ color: {Palette.DANGER}; border-color: {Palette.DANGER_SOFT}; }}
 QPushButton#Danger:hover {{ background: {Palette.DANGER_SOFT}; }}
 
 QPushButton#Ghost {{ background: transparent; border: none; padding: 6px 8px; color: {Palette.TEXT_MUTED}; }}
@@ -354,7 +472,7 @@ QCalendarWidget QAbstractItemView {{
     border: none;
     outline: none;
     font-size: 12px;
-    selection-background-color: {Palette.PRIMARY};
+    selection-background-color: {primary_fill};
     selection-color: {Palette.TEXT_ON_PRIMARY};
 }}
 QCalendarWidget QAbstractItemView::item {{ padding: 0; }}
@@ -362,7 +480,7 @@ QCalendarWidget QAbstractItemView::item:hover {{ background: {Palette.PRIMARY_SO
 /* Выбранный день — заливкой: бледная подсветка из правил таблиц теряется
    среди соседних чисел, а выбор даты нужно видеть с первого взгляда. */
 QCalendarWidget QAbstractItemView::item:selected {{
-    background: {Palette.PRIMARY};
+    background: {primary_fill};
     color: {Palette.TEXT_ON_PRIMARY};
 }}
 
@@ -404,8 +522,8 @@ QCheckBox::indicator, QRadioButton::indicator {{
 }}
 QCheckBox::indicator:hover {{ border-color: {Palette.PRIMARY}; }}
 QCheckBox::indicator:checked {{
-    background: {Palette.PRIMARY};
-    border-color: {Palette.PRIMARY};
+    background: {primary_fill};
+    border-color: {primary_fill};
     image: url("{_CHECK_ICON}");
 }}
 QCheckBox::indicator:checked:hover {{ background: {Palette.PRIMARY_HOVER}; }}
@@ -449,8 +567,8 @@ QMenu::item:selected {{ background: {Palette.PRIMARY_SOFT}; color: {Palette.PRIM
 QMenu::separator {{ height: 1px; background: {Palette.BORDER}; margin: 5px 8px; }}
 
 QToolTip {{
-    background: {Palette.TEXT};
-    color: {Palette.SURFACE};
+    background: {tooltip_fill};
+    color: {tooltip_text};
     border: none;
     border-radius: {Metrics.RADIUS_SM}px;
     padding: 6px 9px;
@@ -488,3 +606,6 @@ QGroupBox {{
 }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 0 5px; color: {Palette.TEXT_MUTED}; }}
 """
+
+
+STYLESHEET = _stylesheet()

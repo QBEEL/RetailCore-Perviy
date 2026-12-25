@@ -250,7 +250,7 @@ class ExpiryTab(QWidget):
         header.addWidget(SectionTitle("Сканирование QR", card))
         header.addStretch(1)
         self.upd_button = QPushButton("Загрузить УПД…", card)
-        self.upd_button.setIcon(icons.icon("open"))
+        self.upd_button.setIcon(icons.marking_icon("open"))
         self.upd_button.setToolTip(
             "Взять все коды из УПД и показать срок годности каждого: срок "
             "спросится у «Честного ЗНАКа» разом на весь документ. Нужен вход "
@@ -258,7 +258,7 @@ class ExpiryTab(QWidget):
         self.upd_button.clicked.connect(lambda _checked=False: self.load_upd())
         header.addWidget(self.upd_button)
         self.rules_button = QPushButton("Сроки по брендам…", card)
-        self.rules_button.setIcon(icons.icon("calendar"))
+        self.rules_button.setIcon(icons.marking_icon("expiry"))
         self.rules_button.setToolTip(
             "Как считать срок, если система его не отдаёт: по умолчанию и по брендам")
         self.rules_button.clicked.connect(self.edit_rules)

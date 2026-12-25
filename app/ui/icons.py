@@ -80,6 +80,18 @@ def icon(name: str, color: str = Palette.TEXT_MUTED, size: int | None = None) ->
     return qtawesome.icon(NAMES.get(name, name), **options)
 
 
+def navigation_icon(name: str) -> QIcon:
+    """Цветная иллюстрация для бокового меню."""
+    path = asset(f"navigation/{name}.png")
+    return QIcon(str(path)) if path.is_file() else icon(name)
+
+
+def marking_icon(name: str) -> QIcon:
+    """Иллюстрация действия в разделе маркировки."""
+    path = asset(f"marking/{name}.png")
+    return QIcon(str(path)) if path.is_file() else navigation_icon(name)
+
+
 def available() -> bool:
     return qtawesome is not None
 

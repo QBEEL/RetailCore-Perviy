@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.models import FieldRole
-from app.core.settings import AppSettings, _role
+from app.core.settings import AppSettings, PaymentHeatmapStyle, _role
 
 
 @pytest.fixture
@@ -92,6 +92,14 @@ def test_пустой_файл_настроек_не_мешает_запуску
     assert loaded.recent_source == []
     loaded.save()
     assert json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("data", [{}, {"payment_heatmap_style": "unknown"},
+                                  {"payment_heatmap_style": {}}])
+def test_старые_и_неизвестные_настройки_карты_дают_синий_стиль(tmp_path, data):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert AppSettings.load(str(path)).payment_heatmap_style is PaymentHeatmapStyle.BLUE
 
 
 # --- вход в общую базу --------------------------------------------------------

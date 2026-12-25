@@ -418,11 +418,15 @@ def test_меню_сворачивается_до_иконок_и_раскрыв
     button = window._nav_group.button(index_of("match"))
     assert window._bar.width() == Metrics.SIDEBAR_WIDTH
     assert button.text().strip() == PAGES[0].title
+    assert all(not nav.icon().isNull() for nav in window._nav_group.buttons())
+    assert button.iconSize().width() == Metrics.NAV_ICON_SIZE
+    icon_key = button.icon().cacheKey()
 
     window.toggle_sidebar()
     assert window.settings.sidebar_collapsed
     assert window._bar.width() == Metrics.SIDEBAR_COLLAPSED_WIDTH
     assert button.text() == ""
+    assert button.icon().cacheKey() == icon_key
     # Подпись из кнопки ушла, но название остаётся в подсказке.
     assert PAGES[0].title in button.toolTip()
     # Освободившаяся ширина возвращается окну.

@@ -66,7 +66,7 @@ from ...core.payments.safe_files import is_risky
 from ...core.workbook import write_sheet
 from .. import icons
 from ..tasks import run_task
-from ..theme import Metrics, Palette
+from ..theme import Metrics, Palette, themed_color
 from .calendar_grid import money
 from .common import Divider, Hint, SectionTitle
 from .file_picker import CSV_FILTER, FilePicker
@@ -1509,7 +1509,7 @@ class DuplicatesDialog(QDialog):
         ])
         item.setData(1, Qt.ItemDataRole.UserRole, payment)
         item.setTextAlignment(3, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        item.setForeground(4, QColor(STATUS_COLORS.get(payment.status, Palette.TEXT)))
+        item.setForeground(4, QColor(themed_color(STATUS_COLORS.get(payment.status, Palette.TEXT))))
         if payment.doc_number:
             item.setForeground(0, QColor(Palette.SUCCESS))
 

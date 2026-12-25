@@ -310,8 +310,10 @@ class SetsTab(QWidget):
         self.set_pool_widget.hide()
 
         self.spec_widget = QWidget(card)
-        spec_row = QHBoxLayout(self.spec_widget)
-        spec_row.setContentsMargins(0, 0, 0, 0)
+        spec_layout = QVBoxLayout(self.spec_widget)
+        spec_layout.setContentsMargins(0, 0, 0, 0)
+        spec_row = QHBoxLayout()
+        spec_layout.addLayout(spec_row)
         self.spec_file_button = self._button(
             self.spec_widget, "Спецификация CSV/XLSX…", "open", self.load_spec_file
         )
@@ -331,9 +333,12 @@ class SetsTab(QWidget):
         spec_row.addWidget(self.spec_file_button)
         spec_row.addWidget(self.spec_clear_button)
         spec_row.addWidget(self.spec_remove_button)
-        spec_row.addWidget(self.spec_label, 1)
-        spec_row.addWidget(QLabel("Сейчас наборов:", self.spec_widget))
-        spec_row.addWidget(self.limit_box)
+        spec_row.addStretch(1)
+        spec_summary = QHBoxLayout()
+        spec_summary.addWidget(self.spec_label, 1)
+        spec_summary.addWidget(QLabel("Сейчас наборов:", self.spec_widget))
+        spec_summary.addWidget(self.limit_box)
+        spec_layout.addLayout(spec_summary)
 
         for combo in (self.inn_box, self.group_box, self.set_pool_box):
             combo.setSizeAdjustPolicy(
@@ -474,17 +479,18 @@ class SetsTab(QWidget):
             "Убрать из списка все коды вложений с тем же GTIN, что у выбранной строки"
         )
         self.clear_button.setToolTip("Очистить КИН и список вложений набора")
-        for button in (
-            self.paste_button,
-            self.file_button,
-            self.remove_button,
-            self.remove_gtin_button,
-            self.clear_button,
-        ):
+        for button in (self.paste_button, self.file_button):
             header.addWidget(button)
         body.addLayout(header)
+        selection = QHBoxLayout()
+        selection.setSpacing(9)
+        for button in (self.remove_button, self.remove_gtin_button, self.clear_button):
+            selection.addWidget(button)
+        selection.addStretch(1)
+        body.addLayout(selection)
 
         self.scan_edit = QLineEdit(card)
+        self.scan_edit.setObjectName("MarkingScan")
         self.scan_edit.setPlaceholderText(
             "Наведите сканер на марку товара-вложения (КИ) — код добавится в набор"
         )
@@ -564,9 +570,9 @@ class SetsTab(QWidget):
         actions = QHBoxLayout()
         actions.setSpacing(9)
         self.hint = Hint("", card)
-        actions.addWidget(self.hint, 1)
+        body.addWidget(self.hint)
         self.check_button = self._button(
-            card, "Проверить коды в ЧЗ", "marking", self.check_codes_in_gis
+            card, "Проверить коды в ЧЗ", "scan", self.check_codes_in_gis
         )
         self.poll_button = self._button(
             card, "Статус документа", "refresh", self.poll_document_status
@@ -579,16 +585,17 @@ class SetsTab(QWidget):
             card, "Сохранить JSON…", "save", self.save_file
         )
         self.send_button = self._button(
-            card, "Сформировать набор в ЧЗ", "export", self.create_document
+            card, "Сформировать набор в ЧЗ", "sets", self.create_document
         )
         self.send_button.setObjectName("Primary")
-        for button in (
-            self.check_button,
-            self.poll_button,
-            self.file_load_button,
-            self.file_save_button,
-            self.send_button,
-        ):
+        files = QHBoxLayout()
+        files.setSpacing(9)
+        files.addWidget(self.file_load_button)
+        files.addWidget(self.file_save_button)
+        files.addStretch(1)
+        body.addLayout(files)
+        actions.addStretch(1)
+        for button in (self.check_button, self.poll_button, self.send_button):
             actions.addWidget(button)
         body.addLayout(actions)
         return card
@@ -601,7 +608,7 @@ class SetsTab(QWidget):
         handler: Callable[[], None],
     ) -> QPushButton:
         button = QPushButton(text, parent)
-        button.setIcon(icons.icon(icon))
+        button.setIcon(icons.marking_icon(icon))
         button.clicked.connect(lambda _checked=False: handler())
         return button
 

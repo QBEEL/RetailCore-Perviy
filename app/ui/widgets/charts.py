@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..theme import Palette, small_font
+from ..theme import Palette, small_font, themed_color
 
 try:
     from PySide6.QtCharts import (
@@ -301,6 +301,7 @@ class ChartBox(QWidget):
         """Столбцы по категориям: расходы по месяцам."""
         if not self._prepare(bool(values) and any(values)):
             return
+        color = themed_color(color)
         divisor, unit = _scale(max(values))
         bars = QBarSet("")
         bars.append([value / divisor for value in values])
@@ -346,6 +347,7 @@ class ChartBox(QWidget):
         totals = [a + b for a, b in zip(paid, planned)]
         if not self._prepare(bool(totals) and any(totals)):
             return
+        color = themed_color(color)
         divisor, unit = _scale(max(totals))
         done = QBarSet("Оплачено")
         done.append([value / divisor for value in paid])
@@ -401,6 +403,7 @@ class ChartBox(QWidget):
         """
         if not self._prepare(bool(values) and any(values)):
             return
+        color = themed_color(color)
         divisor, unit = _scale(max(values))
         # Категории горизонтальной диаграммы идут снизу вверх.
         order = list(reversed(range(len(labels))))
@@ -462,7 +465,7 @@ class ChartBox(QWidget):
         series.setPieSize(0.82)
         for index, (label, value) in enumerate(pairs):
             piece = series.append(f"{_short(label, 22)} · {value / total * 100:.0f} %", value)
-            colour = QColor(SERIES_COLORS[index % len(SERIES_COLORS)])
+            colour = QColor(themed_color(SERIES_COLORS[index % len(SERIES_COLORS)]))
             piece.setColor(colour)
             piece.setBorderColor(QColor(Palette.SURFACE))
             piece.setBorderWidth(2)

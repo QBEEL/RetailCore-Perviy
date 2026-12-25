@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
     QListWidgetItem,
     QMenu,
     QMessageBox,
@@ -81,7 +80,7 @@ from ..core.suppliers import directory
 from ..core.workbook import write_sheet
 from . import icons
 from .tasks import run_task
-from .theme import Metrics, Palette
+from .theme import Metrics, Palette, themed_color
 from .widgets import marks
 from .widgets.calendar_grid import (
     DayPaymentList,
@@ -525,15 +524,15 @@ class PaymentsPage(QWidget):
         today_button.clicked.connect(self.show_today)
         bar.addWidget(today_button)
 
-        bar.addSpacing(Metrics.GAP)
-        self.legend = LevelLegend(page)
-        bar.addWidget(self.legend)
         bar.addStretch(1)
 
         self.month_summary = QLabel("", page)
         self.month_summary.setObjectName("Hint")
         bar.addWidget(self.month_summary)
         layout.addLayout(bar)
+
+        self.legend = LevelLegend(page)
+        layout.addWidget(self.legend)
 
         split = QSplitter(Qt.Orientation.Horizontal, page)
         self.grid = MonthGrid(split)
@@ -543,8 +542,18 @@ class PaymentsPage(QWidget):
 
         side = Card(split)
         body = side.body()
+        day_header = QHBoxLayout()
         self.day_title = SectionTitle("Выберите день", side)
-        body.addWidget(self.day_title)
+        day_header.addWidget(self.day_title, 1)
+        self.day_close = QPushButton(side)
+        self.day_close.setObjectName("Ghost")
+        self.day_close.setIcon(icons.icon("close"))
+        self.day_close.setFixedSize(32, 32)
+        self.day_close.setToolTip("Скрыть оплаты дня")
+        self.day_close.setAccessibleName("Скрыть оплаты дня")
+        self.day_close.clicked.connect(self._hide_day)
+        day_header.addWidget(self.day_close)
+        body.addLayout(day_header)
         self.day_summary = Hint("", side)
         body.addWidget(self.day_summary)
         body.addWidget(Divider(side))
@@ -581,6 +590,8 @@ class PaymentsPage(QWidget):
         self.day_list.addAction(remove)
         split.addWidget(side)
         split.setSizes([760, 340])
+        self.day_panel = side
+        self.day_panel.hide()
         layout.addWidget(split, 1)
 
         self.budget_line = Hint("", page)
@@ -603,9 +614,11 @@ class PaymentsPage(QWidget):
 
     def refresh_calendar(self) -> None:
         levels = self.settings.day_levels
+        style = self.settings.payment_heatmap_style
         days = analytics.days_of(self.rows, self.year, self.month)
-        self.grid.show_month(self.year, self.month, days, levels=levels, today=date.today())
-        self.legend.show_levels(levels)
+        self.grid.show_month(
+            self.year, self.month, days, levels=levels, heatmap_style=style, today=date.today())
+        self.legend.show_levels(levels, style)
         self.month_label.setText(f"{MONTHS[self.month - 1]} {self.year}")
 
         total = sum(day.total for day in days.values())
@@ -637,9 +650,14 @@ class PaymentsPage(QWidget):
         self.budget_line.setText(text)
         self.budget_line.setStyleSheet(f"color: {colour}; font-size: 12px;")
 
+    def _hide_day(self) -> None:
+        self.selected_day = None
+        self.day_panel.hide()
+
     def show_day(self, day: Day) -> None:
         selected = set(self.day_list.selected_ids()) if self.selected_day == day.day else set()
         self.selected_day = day.day
+        self.day_panel.show()
         self.day_add.setEnabled(True)
         self.day_delete.setEnabled(False)
         self.day_title.setText(f"{day.day:%d.%m.%Y}, {_weekday(day.day)}")
@@ -671,7 +689,7 @@ class PaymentsPage(QWidget):
                 # на кружке без подписи не расшифровывается.
                 text += f"\n● {note}"
             item = QListWidgetItem(text)
-            item.setForeground(QColor(STATUS_COLORS[payment.status]))
+            item.setForeground(QColor(themed_color(STATUS_COLORS[payment.status])))
             if color := marks.color_of(payment.dds_item):
                 # Только подсветка: значок делал строку выше соседних и был
                 # крупнее точек в клетке календаря.
@@ -950,7 +968,7 @@ class PaymentsPage(QWidget):
                                     if p.amount_changed else None),
                    sort_key=lambda p: p.amount_delta),
             Column("Статус", lambda p: p.status.title, width=126,
-                   color=lambda p: QColor(STATUS_COLORS[p.status]),
+                   color=lambda p: QColor(themed_color(STATUS_COLORS[p.status])),
                    sort_key=lambda p: STATUS_ORDER.index(p.status)),
             Column("Заявка", lambda p: p.doc_number, width=118, highlight=True),
             Column("Дата заявки", lambda p: f"{p.request_date:%d.%m.%Y}" if p.request_date else "",
@@ -1208,22 +1226,6 @@ class PaymentsPage(QWidget):
         charts.setColumnStretch(1, 1)
         layout.addLayout(charts)
 
-        plans = Card(holder)
-        plans_head = QHBoxLayout()
-        plans_head.addWidget(SectionTitle("Подсказки по истории", plans))
-        plans_head.addStretch(1)
-        self.plan_hint = Hint("", plans)
-        plans_head.addWidget(self.plan_hint)
-        plans.body().addLayout(plans_head)
-        plans.body().addWidget(Hint(
-            "Предложения строятся по ритму оплат каждого поставщика. Ничего не "
-            "создаётся само — двойной щелчок открывает заполненную карточку.", plans))
-        self.plans = QListWidget(plans)
-        self.plans.setMinimumHeight(200)
-        self.plans.itemDoubleClicked.connect(self._create_from_plan)
-        plans.body().addWidget(self.plans)
-        layout.addWidget(plans)
-
         rating = Card(holder)
         rating.body().addWidget(SectionTitle("Рейтинг поставщиков", rating))
         self.rating = DataTable(self._rating_columns(), rating)
@@ -1299,8 +1301,6 @@ class PaymentsPage(QWidget):
 
         hints: list[str] = [
             f"Всего в выборке: {money(self.stats.total)} ₽ за {self.stats.count} оплат",
-            f"типичный ритм поставщика: {analytics.typical_interval(self.rows):.0f} дн",
-            f"медианная отсрочка: {analytics.median_terms(self.rows):.0f} дн",
         ]
         if dateless := [p for p in self.rows if p.pay_date is None and p.status.open]:
             hints.append(
@@ -1309,7 +1309,6 @@ class PaymentsPage(QWidget):
         self.dashboard_hint.setText(" · ".join(hints))
 
         self._refresh_charts(month_stats, use)
-        self._refresh_plans()
         self.rating.set_items(analytics.by_supplier(self.rows, limit=200))
 
     def _refresh_charts(self, month_stats: Stats, use: BudgetUse) -> None:
@@ -1343,8 +1342,7 @@ class PaymentsPage(QWidget):
             hints=[
                 f"{s.title}\n{money(s.total)} ₽ за {s.count} оплат"
                 f"\nсредняя {money(s.average)} ₽"
-                + (f"\nобычно каждые {s.median_interval:.0f} дн" if s.median_interval else "")
-                + "\n\nщелчок — показать в таблице"
+                "\n\nщелчок — показать в таблице"
                 for s in top
             ])
 
@@ -1407,35 +1405,6 @@ class PaymentsPage(QWidget):
             return
         self.tabs.setCurrentIndex(1)
         self.search.setText(str(recipient))
-
-    def _refresh_plans(self) -> None:
-        found = planning.suggestions(self.rows, limit=40)
-        self.plans.clear()
-        urgent = sum(1 for item in found if item.urgent)
-        self.plan_hint.setText(
-            f"предложений: {len(found)}"
-            + (f" · требуют внимания: {urgent}" if urgent else ""))
-        for suggestion in found:
-            mark = "⚠ " if suggestion.urgent else ""
-            item = QListWidgetItem(
-                f"{mark}{suggestion.stats.title}\n"
-                f"{suggestion.kind.title} · {suggestion.reason}\n"
-                f"предлагается: {suggestion.pay_date:%d.%m.%Y}"
-                f" на {money(suggestion.amount)} ₽")
-            item.setData(Qt.ItemDataRole.UserRole, suggestion)
-            if suggestion.urgent:
-                item.setForeground(QColor(Palette.DANGER))
-            self.plans.addItem(item)
-
-    def _create_from_plan(self, item: QListWidgetItem) -> None:
-        suggestion = item.data(Qt.ItemDataRole.UserRole)
-        if suggestion is None:
-            return
-        self.create_payment(
-            recipient=suggestion.stats.recipient,
-            amount=suggestion.amount,
-            pay_date=suggestion.pay_date,
-            supplier_id=suggestion.stats.supplier_id)
 
     def _open_supplier_from_rating(self, stats) -> None:  # type: ignore[no-untyped-def]
         if stats is None:
@@ -1924,6 +1893,9 @@ class PaymentsPage(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if (self.grid.levels != self.settings.day_levels
+                or self.grid.heatmap_style != self.settings.payment_heatmap_style):
+            self.refresh_calendar()
         self._schedule_poll(0)
 
     def hideEvent(self, event) -> None:
@@ -1947,6 +1919,10 @@ class PaymentsPage(QWidget):
         """
         self.stats = analytics.overview(self.rows)
         self._stale = set(range(self.tabs.count()))
+        self._refresh_current_tab()
+
+    def refresh_theme(self) -> None:
+        self._stale.update(range(self.tabs.count()))
         self._refresh_current_tab()
 
     def _refresh_current_tab(self) -> None:

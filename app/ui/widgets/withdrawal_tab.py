@@ -361,7 +361,7 @@ class WithdrawalTab(QWidget):
     def _button(parent: QWidget, text: str, icon: str,
                 handler: Callable[[], None]) -> QPushButton:
         button = QPushButton(text, parent)
-        button.setIcon(icons.icon(icon))
+        button.setIcon(icons.marking_icon(icon))
         button.clicked.connect(lambda _checked=False: handler())
         return button
 

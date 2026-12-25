@@ -37,12 +37,14 @@ from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -154,23 +156,27 @@ SALE_TAB = 5
 SETS_TAB = 6
 CATALOG_TAB = 7
 
+MARKING_TOOLS = (
+    ("Проверка кодов", "scan"),
+    ("Сверка с УПД", "reconcile"),
+    ("Заказ кодов", "request"),
+    ("Срок годности", "expiry"),
+    ("Вывод из оборота", "withdrawal"),
+    ("Продажа", "price"),
+    ("Наборы", "sets"),
+    ("Нацкаталог", "catalog"),
+)
+
 # Что делает открытая подвкладка и что ей нужно — одной строкой под заголовком.
 TAB_SUBTITLES: dict[int, str] = {
-    CHECK_TAB: "Спрашивает «Честный ЗНАК», чей код и в обороте ли он. Нужен вход "
-               "по сертификату.",
-    RECONCILE_TAB: "Сравнивает коды из УПД с этикетками на товаре. Ни входа, ни "
-                   "сети не нужно.",
-    ORDER_TAB: "Заказ кодов идёт через СУЗ: у неё свои реквизиты, сертификатом в "
-               "неё не входят.",
-    EXPIRY_TAB: "Срок годности читается из QR, а для кода маркировки спрашивается "
-                "у «Честного ЗНАКа».",
-    WITHDRAWAL_TAB: "Документ о выводе уходит в «Честный ЗНАК» от имени "
-                    "организации. Отменить его нельзя.",
-    SALE_TAB: "УПД уходит покупателю через «ЭДО Лайт»; коды выбывают из оборота, "
-              "когда он подпишет документ.",
-    SETS_TAB: "Формирование наборов (КИН) из товаров, принятых по ОСУ "
-              "(«Косметика и бытовая химия» и др.).",
-    CATALOG_TAB: "Создание карточек товаров и проверка отправок в Национальном каталоге.",
+    CHECK_TAB: "Статус и владелец кодов в «Честном ЗНАКе»",
+    RECONCILE_TAB: "Сверка кодов с документом УПД",
+    ORDER_TAB: "Заказ и получение кодов через СУЗ",
+    EXPIRY_TAB: "Проверка срока годности по QR и кодам маркировки",
+    WITHDRAWAL_TAB: "Документы о выводе из оборота. Отмена недоступна.",
+    SALE_TAB: "Отправка УПД покупателю через «ЭДО Лайт»",
+    SETS_TAB: "Формирование наборов из товаров, принятых по ОСУ",
+    CATALOG_TAB: "Карточки товаров и статус отправки",
 }
 
 # Как выглядит ответ на скан при сверке. Кладовщик смотрит на товар, а на экран
@@ -292,32 +298,39 @@ class MarkingPage(QWidget):
                                 Metrics.PAD)
         root.setSpacing(Metrics.GAP)
 
-        # Под какой организацией работа идёт — на виду во всех вкладках: чтобы не
-        # листать к «Проверке кодов» ради одного вопроса.
         heading = QHBoxLayout()
-        heading.setSpacing(12)
-        heading.addWidget(Title("Маркировка", self))
+        heading.setSpacing(10)
+        emblem = QLabel(self)
+        emblem.setObjectName("MarkingEmblem")
+        emblem.setPixmap(icons.marking_icon("marking").pixmap(QSize(26, 26), self.devicePixelRatioF()))
+        emblem.setFixedSize(38, 38)
+        emblem.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        heading.addWidget(emblem, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        title_block = QVBoxLayout()
+        title_block.setSpacing(1)
+        title_block.addWidget(Title("Маркировка", self))
+        self.subtitle = Subtitle(TAB_SUBTITLES[CHECK_TAB], self)
+        title_block.addWidget(self.subtitle)
+        heading.addLayout(title_block, 1)
+
+        self.identity_badge = Badge("", Palette.TEXT_MUTED, Palette.SURFACE_ALT, self)
+        heading.addWidget(self.identity_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.contour_badge = Badge("", Palette.TEXT_MUTED, Palette.SURFACE_ALT, self)
+        heading.addWidget(self.contour_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         # Памятка о сроках обязательной маркировки: можно ли продать вещь без
         # кода, знать нужно каждому сотруднику, а не только тому, кто ведёт
         # маркировку. Свёрнута, но о близкой дате напоминает прямо на кнопке.
         self.deadlines_button = QPushButton("Сроки маркировки", self)
-        self.deadlines_button.setIcon(icons.icon("calendar"))
+        self.deadlines_button.setIcon(icons.marking_icon("expiry"))
+        self.deadlines_button.setIconSize(QSize(18, 18))
         self.deadlines_button.setCheckable(True)
         self.deadlines_button.setToolTip(
             "Памятка: с какой даты по каждой товарной группе маркировка "
             "обязательна и что ещё впереди")
         self.deadlines_button.toggled.connect(self._toggle_deadlines)
-        heading.addWidget(self.deadlines_button)
-        heading.addStretch(1)
-        self.identity_badge = Badge("", Palette.TEXT_MUTED, Palette.SURFACE_ALT, self)
-        self.identity_badge.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
-        heading.addWidget(self.identity_badge)
+        heading.addWidget(self.deadlines_button, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(heading)
-        # Одна строка про открытую подвкладку. Общий абзац про все пять сразу
-        # занимал две строки и на каждой вкладке был на четыре пятых не о ней.
-        self.subtitle = Subtitle(TAB_SUBTITLES[CHECK_TAB], self)
-        root.addWidget(self.subtitle)
 
         self.deadlines_card = Card(self)
         self.deadlines_text = QTextBrowser(self.deadlines_card)
@@ -329,19 +342,15 @@ class MarkingPage(QWidget):
         self.deadlines_card.hide()
         root.addWidget(self.deadlines_card)
 
-        # Подвкладки, а не одна длинная страница: работы здесь три, и они не
-        # пересекаются. Проверка кодов идёт через ГИС МТ по сертификату, заказ —
-        # через СУЗ по её реквизитам, сверка не идёт никуда вовсе, и держать
-        # перед глазами все три значит каждый раз выбирать, какие две трети
-        # экрана сейчас не нужны.
+        # Стопка сохраняет отдельное состояние каждого инструмента.
         self.tabs = _CompactTabs(self)
-        self.tabs.addTab(self._check_tab(), icons.icon("marking"), "Проверка кодов")
-        self.tabs.addTab(self._reconcile_tab(), icons.icon("compare"),
-                         "Сверка кодов маркировки")
-        self.tabs.addTab(self._order_tab(), icons.icon("order"), "Заказ кодов")
+        self.tabs.setObjectName("MarkingContent")
+        self.tabs.addTab(self._check_tab(), "Проверка кодов")
+        self.tabs.addTab(self._reconcile_tab(), "Сверка кодов маркировки")
+        self.tabs.addTab(self._order_tab(), "Заказ кодов")
         # Срок годности читается из самого QR и от входа не зависит, как и сверка.
         self.expiry_tab = ExpiryTab(self.settings, self.notify, self)
-        self.tabs.addTab(self.expiry_tab, icons.icon("calendar"), "Срок годности")
+        self.tabs.addTab(self.expiry_tab, "Срок годности")
         # Вывод из оборота — документ, который уходит в «Честный ЗНАК» от имени
         # организации, поэтому ему нужны контур, сертификат и ИНН этой страницы.
         self.withdrawal_tab = WithdrawalTab(
@@ -349,7 +358,7 @@ class MarkingPage(QWidget):
             contour=lambda: self.contour, thumbprint=lambda: self.thumbprint,
             inn=self._participant_inn, organisations=self._saved_organisations)
         self.withdrawal_tab.journal_changed.connect(self.reload_journal)
-        self.tabs.addTab(self.withdrawal_tab, icons.icon("export"), "Вывод из оборота")
+        self.tabs.addTab(self.withdrawal_tab, "Вывод из оборота")
         # Продажа организации для её нужд: УПД с признаком вывода из оборота. Ей,
         # как и выводу, нужны контур, сертификат и ИНН этой страницы.
         self.sale_tab = SaleTab(
@@ -357,16 +366,18 @@ class MarkingPage(QWidget):
             contour=lambda: self.contour, thumbprint=lambda: self.thumbprint,
             inn=self._participant_inn)
         self.sale_tab.journal_changed.connect(self.reload_journal)
-        self.tabs.addTab(self.sale_tab, icons.icon("price"), "Продажа")
+        self.tabs.addTab(self.sale_tab, "Продажа")
         # Формирование наборов из товаров, принятых по ОСУ (`AGGREGATION_DOCUMENT`).
         self.sets_tab = SetsTab(
             self.settings, self.notify, self,
             contour=lambda: self.contour, thumbprint=lambda: self.thumbprint,
             inn=self._participant_inn, organisations=self._saved_organisations)
         self.sets_tab.journal_changed.connect(self.reload_journal)
-        self.tabs.addTab(self.sets_tab, icons.icon("order"), "Формирование наборов")
+        self.tabs.addTab(self.sets_tab, "Формирование наборов")
         self.marking_catalog_tab = MarkingCatalogTab(lambda: self.contour, self)
-        self.tabs.addTab(self.marking_catalog_tab, icons.icon("order"), "Национальный каталог")
+        self.tabs.addTab(self.marking_catalog_tab, "Национальный каталог")
+        self.tabs.tabBar().hide()
+        root.addLayout(self._tools_layout())
         # Сверку ведут сканером, а сканер печатает туда, где курсор. Ставить его
         # в поле сканирования при открытии вкладки — не удобство, а условие
         # работы: иначе первый же код уедет в поле поиска или в никуда.
@@ -375,6 +386,26 @@ class MarkingPage(QWidget):
         for tabs in (self.tabs, self.order_tabs):
             tabs.currentChanged.connect(lambda _index, tabs=tabs: _fit_to_current(tabs))
             _fit_to_current(tabs)
+
+    def _tools_layout(self) -> QGridLayout:
+        layout = QGridLayout()
+        layout.setSpacing(8)
+        self.tools = QButtonGroup(self)
+        for index, (title, icon_name) in enumerate(MARKING_TOOLS):
+            button = QPushButton(title, self)
+            button.setObjectName("MarkingTool")
+            button.setCheckable(True)
+            button.setChecked(index == self.tabs.currentIndex())
+            button.setIcon(icons.marking_icon(icon_name))
+            button.setIconSize(QSize(24, 24))
+            button.setToolTip(self.tabs.tabText(index))
+            button.setAccessibleName(self.tabs.tabText(index))
+            self.tools.addButton(button, index)
+            layout.addWidget(button, index // 4, index % 4)
+        for column in range(4):
+            layout.setColumnStretch(column, 1)
+        self.tools.idClicked.connect(self.tabs.setCurrentIndex)
+        return layout
 
     def _check_tab(self) -> QWidget:
         page = QWidget(self)
@@ -416,19 +447,20 @@ class MarkingPage(QWidget):
         # список заказов за нижний край окна.
         self.order_tabs = _CompactTabs(page)
         self.order_tabs.setDocumentMode(True)
+        self.order_tabs.setIconSize(QSize(20, 20))
         order = QWidget(self.order_tabs)
         order_body = QVBoxLayout(order)
         order_body.setContentsMargins(0, Metrics.GAP, 0, 0)
         order_body.setSpacing(Metrics.GAP)
         order_body.addWidget(self._suz_card())
         order_body.addWidget(self._orders_card(), 1)
-        self.order_tabs.addTab(order, icons.icon("order"), "Заказ и получение кодов")
+        self.order_tabs.addTab(order, icons.marking_icon("request"), "Заказ и получение кодов")
         issued = QWidget(self.order_tabs)
         issued_body = QVBoxLayout(issued)
         issued_body.setContentsMargins(0, Metrics.GAP, 0, 0)
         issued_body.setSpacing(Metrics.GAP)
         issued_body.addWidget(self._batches_card(), 1)
-        self.order_tabs.addTab(issued, icons.icon("export"), "Печать и ввод в оборот")
+        self.order_tabs.addTab(issued, icons.marking_icon("print"), "Печать и ввод в оборот")
         body.addWidget(self.order_tabs, 1)
         return page
 
@@ -436,12 +468,10 @@ class MarkingPage(QWidget):
         card = Card(self)
         body = card.body()
 
-        header = QHBoxLayout()
-        header.setSpacing(9)
-        header.addWidget(SectionTitle("Вход в «Честный ЗНАК»", card))
-        header.addStretch(1)
+        header = self._section_header(card, "Вход в «Честный ЗНАК»", "certificate")
         self.certificates_button = self._action(card, "Обновить список", "refresh",
                                                 self.reload_certificates)
+        self.certificates_button.setToolTip("Обновить список сертификатов")
         self.organisation_button = self._action(card, "Организация", "certificate",
                                                 self.choose_organisation)
         self.organisation_button.setToolTip(
@@ -450,8 +480,7 @@ class MarkingPage(QWidget):
         self.login_button = self._action(card, "Войти", "key", self.sign_in)
         self.login_button.setObjectName("Primary")
         self.logout_button = self._action(card, "Выйти", "unlink", self.sign_out)
-        for button in (self.certificates_button, self.organisation_button,
-                       self.login_button, self.logout_button):
+        for button in (self.organisation_button, self.login_button, self.logout_button):
             header.addWidget(button)
         body.addLayout(header)
 
@@ -466,6 +495,7 @@ class MarkingPage(QWidget):
         self.certificate_box.setMinimumWidth(320)
         self.certificate_box.currentIndexChanged.connect(self._on_certificate_changed)
         chooser.addWidget(self.certificate_box, 1)
+        chooser.addWidget(self.certificates_button)
         body.addLayout(chooser)
 
         self.session_hint = Hint("", card)
@@ -485,8 +515,10 @@ class MarkingPage(QWidget):
 
         header = QHBoxLayout()
         header.setSpacing(9)
-        header.addWidget(SectionTitle("Станция управления заказами (СУЗ)", card))
+        self._add_section_title(header, card, "Станция управления заказами (СУЗ)", "request")
         header.addStretch(1)
+        actions = QHBoxLayout()
+        actions.setSpacing(9)
         # Профиль — набор реквизитов одной организации. Выбор переключает все
         # поля разом, и вписывать ОМС ID с токеном при смене организации не надо.
         self.suz_profile_box = QComboBox(card)
@@ -502,7 +534,7 @@ class MarkingPage(QWidget):
             "переключатся разом. Новый профиль: впишите название и нажмите "
             "«Сохранить».")
         self.suz_profile_box.activated.connect(self._use_suz_profile)
-        header.addWidget(self.suz_profile_box)
+        actions.addWidget(self.suz_profile_box, 1)
         self.suz_token_button = self._action(card, "Получить токен", "key",
                                              self.sign_in_suz)
         self.suz_token_button.setToolTip(
@@ -523,8 +555,9 @@ class MarkingPage(QWidget):
             "они свёрнуты — освобождают место списку заказов")
         for button in (self.suz_toggle, self.suz_token_button,
                        self.suz_check_button):
-            header.addWidget(button)
+            actions.addWidget(button)
         body.addLayout(header)
+        body.addLayout(actions)
 
         # Поля — в своём виджете, чтобы сворачивать их разом. Подсказка под
         # ними остаётся на виду всегда: в ней итог проверки соединения.
@@ -587,12 +620,14 @@ class MarkingPage(QWidget):
 
         header = QHBoxLayout()
         header.setSpacing(9)
-        header.addWidget(SectionTitle("Заказы кодов", card))
+        self._add_section_title(header, card, "Заказы кодов", "order")
         header.addStretch(1)
+        secondary = QHBoxLayout()
+        secondary.setSpacing(9)
         # Заказ — главное действие вкладки, и стоит оно там же, где список его
         # результатов: отдельная карточка ради одной кнопки отнимала высоту у
         # самого списка и выталкивала его за нижний край окна.
-        self.order_button = self._action(card, "Заказать коды…", "run",
+        self.order_button = self._action(card, "Заказать коды…", "request",
                                          self.new_order)
         self.order_button.setObjectName("Primary")
         self.order_button.setToolTip(
@@ -609,7 +644,7 @@ class MarkingPage(QWidget):
                                            self.recover_codes)
         self.recover_button.setToolTip(
             "Возвращает блоки, которые СУЗ уже выдала, а на этом компьютере их нет")
-        header.addWidget(self.recover_button)
+        secondary.addWidget(self.recover_button)
         self.close_order_button = self._action(card, "Закрыть заказ…", "close",
                                                self.close_order)
         self.close_order_button.setToolTip(
@@ -618,21 +653,23 @@ class MarkingPage(QWidget):
             "Несколько заказов выбираются с Ctrl или Shift. Необратимо: после "
             "закрытия потерянный блок кодов не вернуть")
         self.close_order_button.setEnabled(False)
-        header.addWidget(self.close_order_button)
+        secondary.addWidget(self.close_order_button)
         self.archive_order_button = self._action(
             card, "Убрать отклонённый", "filter", self.archive_order)
         self.archive_order_button.setToolTip(
             "Отклонённый заказ уже завершён в СУЗ. Убирает его только из "
             "списка на этом компьютере")
         self.archive_order_button.setEnabled(False)
-        header.addWidget(self.archive_order_button)
+        secondary.addWidget(self.archive_order_button)
         self.show_archived_orders = QCheckBox("Показать скрытые", card)
         self.show_archived_orders.toggled.connect(self.reload_orders)
-        header.addWidget(self.show_archived_orders)
+        secondary.addWidget(self.show_archived_orders)
+        secondary.addStretch(1)
         self.orders_button = self._icon_action(card, "Обновить список заказов",
                                                "refresh", self.reload_orders)
         header.addWidget(self.orders_button)
         body.addLayout(header)
+        body.addLayout(secondary)
 
         # Итог последнего заказа. Пока заказов не отправляли, строка пуста.
         self.order_hint = Hint("", card)
@@ -672,9 +709,11 @@ class MarkingPage(QWidget):
 
         header = QHBoxLayout()
         header.setSpacing(9)
-        header.addWidget(SectionTitle("Полученные коды", card))
+        self._add_section_title(header, card, "Полученные коды", "print")
         header.addStretch(1)
-        self.batch_print_button = self._action(card, "Печать…", "run",
+        secondary = QHBoxLayout()
+        secondary.setSpacing(9)
+        self.batch_print_button = self._action(card, "Печать…", "print",
                                                self.print_batch)
         self.batch_print_button.setObjectName("Primary")
         header.addWidget(self.batch_print_button)
@@ -689,29 +728,29 @@ class MarkingPage(QWidget):
             card, "Статус нанесения", "refresh",
             lambda: self.check_set_application_status())
         self.batch_sets_button = self._action(
-            card, "В наборы…", "order", self.send_batches_to_sets)
+            card, "В наборы…", "sets", self.send_batches_to_sets)
         self.batch_sets_button.setToolTip(
             "Передать КИН из выбранных сохранённых блоков во вкладку «Формирование наборов»")
         self.batch_status_button = self._action(
             card, "Статус документа", "refresh", self.refresh_document_status)
         self.batch_status_button.setToolTip(
             "Спрашивает «Честный ЗНАК», чем закончилась проверка отправленного документа")
-        header.addWidget(self.batch_status_button)
+        secondary.addWidget(self.batch_status_button)
         self.batch_delete_button = self._action(card, "Удалить", "trash",
                                                 self.delete_batch)
         self.batch_delete_button.setToolTip(
             "Убирает выбранный блок из списка. Файл с кодами не стирается, а "
             "переезжает в подпапку «deleted» — вернуть его можно руками")
         self.batch_delete_button.setEnabled(False)
-        header.addWidget(self.batch_delete_button)
-        code_status_button = QPushButton("Статусы марок", card)
-        code_status_button.clicked.connect(self.show_batch_statuses)
-        header.addWidget(code_status_button)
+        secondary.addWidget(self.batch_delete_button)
+        secondary.addWidget(self._action(card, "Статусы марок", "scan", self.show_batch_statuses))
+        secondary.addStretch(1)
         header.addWidget(self._icon_action(card, "Открыть папку с кодами", "folder",
                                            self.open_batches_folder))
         header.addWidget(self._icon_action(card, "Обновить список блоков", "refresh",
                                            self.reload_batches))
         body.addLayout(header)
+        body.addLayout(secondary)
 
         sets_actions = QHBoxLayout()
         sets_actions.setSpacing(9)
@@ -746,10 +785,7 @@ class MarkingPage(QWidget):
         card = Card(self)
         body = card.body()
 
-        header = QHBoxLayout()
-        header.setSpacing(9)
-        header.addWidget(SectionTitle("Коды", card))
-        header.addStretch(1)
+        header = self._section_header(card, "Коды", "scan")
         self.load_codes_button = self._action(card, "Взять из файла", "open", self.load_file)
         self.load_codes_button.setToolTip("Загрузить коды из PDF, CSV, TXT или с фото")
         header.addWidget(self.load_codes_button)
@@ -761,6 +797,7 @@ class MarkingPage(QWidget):
         body.addLayout(header)
 
         self.codes_edit = QPlainTextEdit(card)
+        self.codes_edit.setObjectName("MarkingText")
         self.codes_edit.setPlaceholderText(
             "Сканируйте коды сюда или вставьте списком — по одному в строке")
         self.codes_edit.setMinimumHeight(120)
@@ -775,6 +812,7 @@ class MarkingPage(QWidget):
         self.tile_repeats = MetricTile("Повторов", Palette.WARNING, card)
         for tile in (self.tile_codes, self.tile_items, self.tile_broken,
                      self.tile_repeats):
+            tile.setObjectName("MarkingMetric")
             tiles.addWidget(tile, 1)
         body.addLayout(tiles)
 
@@ -789,7 +827,7 @@ class MarkingPage(QWidget):
 
         actions = QHBoxLayout()
         actions.setSpacing(9)
-        self.check_button = self._action(card, "Проверить (F5)", "run", self.run_check)
+        self.check_button = self._action(card, "Проверить (F5)", "scan", self.run_check)
         self.check_button.setObjectName("Primary")
         actions.addWidget(self.check_button)
         self.fresh_box = QCheckBox("Спросить заново, не подставляя прошлые ответы",
@@ -806,13 +844,12 @@ class MarkingPage(QWidget):
         card = Card(self)
         body = card.body()
 
-        header = QHBoxLayout()
-        header.setSpacing(9)
-        header.addWidget(SectionTitle("Что знает система", card))
-        header.addStretch(1)
+        header = self._section_header(card, "Что знает система", "report")
+        filters = QHBoxLayout()
+        filters.setSpacing(9)
         self.problems_box = QCheckBox("Только замечания", card)
         self.problems_box.stateChanged.connect(self._fill_result)
-        header.addWidget(self.problems_box)
+        filters.addWidget(self.problems_box)
         # Отдельный отбор, а не «Только замечания»: до приёмки владелец у всех
         # кодов УПД — поставщик, и «чужими» с замечаниями оказываются все.
         self.permits_box = QCheckBox("Только без РД", card)
@@ -820,7 +857,8 @@ class MarkingPage(QWidget):
             "Коды без действующего разрешительного документа — их 1С не примет. "
             "Этот список выгружают и отправляют поставщику")
         self.permits_box.stateChanged.connect(self._fill_result)
-        header.addWidget(self.permits_box)
+        filters.addWidget(self.permits_box)
+        filters.addStretch(1)
         self.result_export = self._action(card, "Выгрузить в Excel", "export",
                                           self.export_result)
         self.result_export.setToolTip(
@@ -835,6 +873,7 @@ class MarkingPage(QWidget):
             "Двойной щелчок по строке открывает сведения о коде и действия с ним")
         header.addWidget(self.result_expand)
         body.addLayout(header)
+        body.addLayout(filters)
 
         tiles = QHBoxLayout()
         tiles.setSpacing(Metrics.GAP)
@@ -849,6 +888,7 @@ class MarkingPage(QWidget):
             "РД». Исправляет тот, кто вводил код в оборот, — поставщик")
         for tile in (self.tile_circulation, self.tile_elsewhere, self.tile_alien,
                      self.tile_missing, self.tile_permits):
+            tile.setObjectName("MarkingMetric")
             tiles.addWidget(tile, 1)
         body.addLayout(tiles)
 
@@ -886,7 +926,7 @@ class MarkingPage(QWidget):
             "Выделите нужные наборы в таблице через Ctrl+щелчок или Shift+щелчок")
         self.result_disband.hide()
         footer.addWidget(self.result_disband)
-        self.result_print = self._action(card, "Печать этикеток…", "run",
+        self.result_print = self._action(card, "Печать этикеток…", "print",
                                          self.print_selected_codes)
         self.result_print.setToolTip(
             "Выберите строки через Ctrl+щелчок или Shift+щелчок, "
@@ -904,7 +944,7 @@ class MarkingPage(QWidget):
 
         header = QHBoxLayout()
         header.setSpacing(9)
-        header.addWidget(SectionTitle("Журнал операций", card))
+        self._add_section_title(header, card, "Журнал операций", "history")
         header.addStretch(1)
         header.addWidget(self._action(card, "Обновить журнал", "refresh", self.reload_journal))
         self.journal_status_button = self._action(
@@ -946,7 +986,7 @@ class MarkingPage(QWidget):
 
         header = QHBoxLayout()
         header.setSpacing(9)
-        header.addWidget(SectionTitle("Документ", card))
+        self._add_section_title(header, card, "Документ", "reconcile")
         header.addStretch(1)
         self.upd_button = self._action(card, "Загрузить УПД", "open", self.load_upd)
         self.upd_button.setObjectName("Primary")
@@ -978,10 +1018,7 @@ class MarkingPage(QWidget):
         card = Card(self)
         body = card.body()
 
-        header = QHBoxLayout()
-        header.setSpacing(9)
-        header.addWidget(SectionTitle("Сканирование", card))
-        header.addStretch(1)
+        header = self._section_header(card, "Сканирование", "scan")
         self.undo_button = self._action(card, "Отменить скан", "reset",
                                         self.undo_scan)
         self.undo_button.setToolTip(
@@ -993,6 +1030,7 @@ class MarkingPage(QWidget):
         body.addLayout(header)
 
         self.scan_edit = QLineEdit(card)
+        self.scan_edit.setObjectName("MarkingScan")
         self.scan_edit.setPlaceholderText(
             "Наведите сканер на DataMatrix — код придёт сюда сам")
         self.scan_edit.setMinimumHeight(38)
@@ -1023,6 +1061,7 @@ class MarkingPage(QWidget):
         self.tile_scan_repeats = MetricTile("Повторов", Palette.WARNING, card)
         for tile in (self.tile_upd_lines, self.tile_upd_codes, self.tile_scanned,
                      self.tile_left, self.tile_extra, self.tile_scan_repeats):
+            tile.setObjectName("MarkingMetric")
             tiles.addWidget(tile, 1)
         body.addWidget(self.scan_tiles)
 
@@ -1044,7 +1083,7 @@ class MarkingPage(QWidget):
 
         header = QHBoxLayout()
         header.setSpacing(9)
-        header.addWidget(SectionTitle("Позиции документа", card))
+        self._add_section_title(header, card, "Позиции документа", "report")
         header.addStretch(1)
         self.open_only_box = QCheckBox("Только незакрытые", card)
         self.open_only_box.setToolTip(
@@ -1103,7 +1142,7 @@ class MarkingPage(QWidget):
 
         header = QHBoxLayout()
         header.setSpacing(9)
-        header.addWidget(SectionTitle("Выгрузка в 1С", card))
+        self._add_section_title(header, card, "Выгрузка в 1С", "export")
         header.addStretch(1)
         self.catalog_button = self._action(card, "Номенклатура 1С", "catalog",
                                            self.load_catalog)
@@ -1168,10 +1207,25 @@ class MarkingPage(QWidget):
         card.setVisible(False)
         return card
 
+    @staticmethod
+    def _add_section_title(header: QHBoxLayout, parent: QWidget, title: str, icon: str) -> None:
+        label = QLabel(parent)
+        label.setPixmap(icons.marking_icon(icon).pixmap(QSize(20, 20), parent.devicePixelRatioF()))
+        header.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(SectionTitle(title, parent))
+
+    def _section_header(self, parent: QWidget, title: str, icon: str) -> QHBoxLayout:
+        header = QHBoxLayout()
+        header.setSpacing(9)
+        self._add_section_title(header, parent, title, icon)
+        header.addStretch(1)
+        return header
+
     def _action(self, parent: QWidget, title: str, icon: str,
                 handler: Callable[[], None]) -> QPushButton:
         button = QPushButton(title, parent)
-        button.setIcon(icons.icon(icon))
+        button.setIcon(icons.marking_icon(icon))
+        button.setIconSize(QSize(18, 18))
         button.clicked.connect(handler)
         return button
 
@@ -1183,7 +1237,8 @@ class MarkingPage(QWidget):
         страница получала горизонтальную прокрутку. Подпись уходит в подсказку.
         """
         button = QPushButton(parent)
-        button.setIcon(icons.icon(icon))
+        button.setIcon(icons.marking_icon(icon))
+        button.setIconSize(QSize(18, 18))
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)
         button.clicked.connect(lambda _checked=False: handler())
@@ -3431,6 +3486,8 @@ class MarkingPage(QWidget):
     # --- сверка с документом ----------------------------------------------------
 
     def _on_tab_changed(self, index: int) -> None:
+        if button := self.tools.button(index):
+            button.setChecked(True)
         self.subtitle.setText(TAB_SUBTITLES.get(index, ""))
         if index == RECONCILE_TAB:
             self._focus_scan()
@@ -4036,40 +4093,35 @@ class MarkingPage(QWidget):
                 muted=Palette.TEXT_MUTED, accent=Palette.WARNING))
 
     def _sync_identity(self) -> None:
-        """Плашка в заголовке: под кем выполнен вход и в каком контуре.
-
-        Вошли — зелёным, не вошли — красным: цвет отвечает только на вопрос
-        «есть ли вход». Контур назван в тексте. Без входа показывается, под кем
-        он будет, — тот же вопрос, что и «под кем я сейчас».
-        """
+        """Короткий статус и контур. Реквизиты организации доступны при наведении."""
         if service.signed_in():
             current = service.current()
+            contour = current.contour
             who = current.organisation or current.owner or "организация не указана"
-            parts = [who]
+            details = [f"Организация: {who}"]
             if current.inn:
-                parts.append(f"ИНН {current.inn}")
-            parts.append(current.contour.title)
+                details.append(f"ИНН {current.inn}")
             if profile := self._active_suz_profile():
-                parts.append(f"СУЗ: {profile}")
-            colours = (Palette.SUCCESS, Palette.SUCCESS_SOFT)
-            self.identity_badge.setText("Вход: " + " · ".join(parts))
-            self.identity_badge.setToolTip(
-                f"Вход выполнен под организацией {who}"
-                + (f", ИНН {current.inn}" if current.inn else "")
-                + f". Контур: {current.contour.title}. Сменить организацию — "
-                "на вкладке «Проверка кодов».")
+                details.append(f"СУЗ: {profile}")
+            self.identity_badge.setText("Вход выполнен")
+            self.identity_badge.set_colors(Palette.SUCCESS, Palette.SUCCESS_SOFT)
         else:
-            parts = ["Вход не выполнен"]
+            contour = self.contour
+            details = ["Войдите по сертификату в разделе «Проверка кодов»."]
             if self.settings.marking_inn:
                 name = self.settings.marking_organisation or "организация"
-                parts.append(f"будет под: {name} · ИНН {self.settings.marking_inn}")
-            parts.append(self.contour.title)
-            colours = (Palette.DANGER, Palette.DANGER_SOFT)
-            self.identity_badge.setText(" · ".join(parts))
-            self.identity_badge.setToolTip(
-                "Вход в систему маркировки на вкладке «Проверка кодов»: "
-                "сертификат → «Войти».")
-        self.identity_badge.set_colors(*colours)
+                details.append(f"Выбрана организация: {name}")
+                details.append(f"ИНН {self.settings.marking_inn}")
+            self.identity_badge.setText("Не вошли")
+            self.identity_badge.set_colors(Palette.TEXT_MUTED, Palette.SURFACE_ALT)
+
+        details.append(contour.title)
+        self.identity_badge.setToolTip("\n".join(details))
+        self.contour_badge.setText(contour.title)
+        if contour is Contour.PRODUCTION:
+            self.contour_badge.set_colors(Palette.WARNING, Palette.WARNING_SOFT)
+        else:
+            self.contour_badge.set_colors(Palette.TEXT_MUTED, Palette.SURFACE_ALT)
 
     def _active_suz_profile(self) -> str:
         """Название профиля СУЗ, чьи реквизиты сейчас действуют, — если они есть."""
@@ -4106,7 +4158,7 @@ class MarkingPage(QWidget):
 
 
 def _fit_to_current(tabs: QTabWidget) -> None:
-    """Высота вкладок — по открытой, а не по самой высокой из всех.
+    """Размер инструмента определяется открытой вкладкой.
 
     `QTabWidget` берёт размер по всем страницам сразу, и «Проверка кодов» с её
     тремя карточками тянула вниз и «Заказ кодов»: страница получалась в полтора
@@ -4118,8 +4170,9 @@ def _fit_to_current(tabs: QTabWidget) -> None:
     for index in range(tabs.count()):
         page = tabs.widget(index)
         policy = page.sizePolicy()
-        policy.setVerticalPolicy(QSizePolicy.Policy.Preferred if index == current
-                                 else QSizePolicy.Policy.Ignored)
+        size_policy = QSizePolicy.Policy.Preferred if index == current else QSizePolicy.Policy.Ignored
+        policy.setHorizontalPolicy(size_policy)
+        policy.setVerticalPolicy(size_policy)
         page.setSizePolicy(policy)
     tabs.updateGeometry()
 

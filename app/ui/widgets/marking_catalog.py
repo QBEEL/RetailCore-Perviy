@@ -15,7 +15,9 @@ from PySide6.QtWidgets import (
 
 from ...core.marking import catalog, transport
 from ...core.marking.models import Contour
+from .. import icons
 from ..tasks import run_task
+from .common import Card, SectionTitle
 
 
 class TnvedDialog(QDialog):
@@ -154,8 +156,11 @@ class MarkingCatalogTab(QScrollArea):
         layout = QVBoxLayout(content)
         self.setWidget(content)
 
-        self.form_panel = QWidget(content)
-        form = QFormLayout(self.form_panel)
+        self.form_panel = Card(content, shadow=False)
+        self.form_panel.body().addWidget(SectionTitle("Карточка товара", self.form_panel))
+        self.form = form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.form_panel.body().addLayout(form)
         self.kind = QComboBox()
         for kind in catalog.CardKind:
             self.kind.addItem(kind.value, kind)
@@ -172,9 +177,11 @@ class MarkingCatalogTab(QScrollArea):
         for group_id, (_, title) in catalog.SET_GROUPS.items():
             self.set_group.addItem(title, group_id)
         self.components = QPlainTextEdit()
+        self.components.setObjectName("MarkingText")
         self.components.setPlaceholderText("GTIN;количество — по одному вложению на строку")
         self.components.setMaximumHeight(86)
         self.attributes = QPlainTextEdit()
+        self.attributes.setObjectName("MarkingText")
         self.attributes.setPlaceholderText("ID;значение;тип значения — по одному атрибуту на строку")
         self.attributes.setToolTip("Тип значения необязателен. Для единиц измерения укажите "
                                    "тип из справочника атрибутов.")
@@ -184,9 +191,11 @@ class MarkingCatalogTab(QScrollArea):
         form.addRow("Полное наименование", self.name)
         form.addRow("Товарный знак", self.brand)
         tnved_button = QPushButton("Подобрать ТН ВЭД")
+        tnved_button.setIcon(icons.marking_icon("search"))
         tnved_button.clicked.connect(self._find_tnved)
         form.addRow("Код ТН ВЭД", self._field_with_button(self.tnved, tnved_button))
         generate_button = QPushButton("Сгенерировать GTIN")
+        generate_button.setIcon(icons.marking_icon("request"))
         generate_button.clicked.connect(self._generate_gtin)
         self.gtin_row = self._field_with_button(self.gtin, generate_button)
         form.addRow("GTIN", self.gtin_row)
@@ -194,6 +203,7 @@ class MarkingCatalogTab(QScrollArea):
         self.technical_gtin.setWordWrap(True)
         form.addRow("GTIN", self.technical_gtin)
         category_button = QPushButton("Найти по ТН ВЭД")
+        category_button.setIcon(icons.marking_icon("search"))
         category_button.clicked.connect(self._find_categories)
         form.addRow("ID категории", self._field_with_button(self.category, category_button))
         form.addRow("Товарная группа набора", self.set_group)
@@ -203,24 +213,32 @@ class MarkingCatalogTab(QScrollArea):
         form.addRow("Атрибуты", self._field_with_button(self.attributes, attributes_button))
         form.addRow(self.moderation)
         self.create_button = QPushButton("Создать карточку")
+        self.create_button.setObjectName("Primary")
+        self.create_button.setIcon(icons.marking_icon("catalog"))
         self.create_button.clicked.connect(self._create)
         form.addRow(self.create_button)
         layout.addWidget(self.form_panel)
 
-        self.status_panel = QWidget(content)
-        status_form = QFormLayout(self.status_panel)
+        self.status_panel = Card(content, shadow=False)
+        self.status_panel.body().addWidget(SectionTitle("Статус отправки", self.status_panel))
+        status_form = QFormLayout()
+        status_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.status_panel.body().addLayout(status_form)
         self.feed_id = QLineEdit()
         self.feed_id.setPlaceholderText("Номер, полученный при создании карточки")
         self.status_button = QPushButton("Проверить отправку")
+        self.status_button.setIcon(icons.marking_icon("reconcile"))
         self.status_button.clicked.connect(self._check_status)
         status_form.addRow("Номер отправки", self._field_with_button(self.feed_id, self.status_button))
         self.fill_missing_button = QPushButton("Заполнить недостающие атрибуты…")
+        self.fill_missing_button.setIcon(icons.marking_icon("edit"))
         self.fill_missing_button.clicked.connect(self._fill_missing_attributes)
         status_form.addRow(self.fill_missing_button)
         self.feed_id.textChanged.connect(self._reset_missing_attributes)
         self._reset_missing_attributes()
         layout.addWidget(self.status_panel)
         self.result = QPlainTextEdit()
+        self.result.setObjectName("MarkingText")
         self.result.setReadOnly(True)
         self.result.setPlaceholderText("Здесь появятся результат обработки и ошибки Национального каталога.")
         self.result.setMinimumHeight(82)
@@ -240,7 +258,7 @@ class MarkingCatalogTab(QScrollArea):
 
     def _sync_kind(self) -> None:
         kind = self.kind.currentData()
-        form = self.form_panel.layout()
+        form = self.form
         form.setRowVisible(self.gtin_row, kind is not catalog.CardKind.TECHNICAL)
         form.setRowVisible(self.technical_gtin, kind is catalog.CardKind.TECHNICAL)
         form.setRowVisible(self.set_group, kind is catalog.CardKind.SET)
