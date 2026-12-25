@@ -720,8 +720,8 @@ class SuppliersPage(QWidget):
             return
 
         run_task(
-            lambda: _load_page(self.search.text(), self._direction, self._manager,
-                               self._state, self._sort, self._order, self._page_no),
+            _load_page, self.search.text(), self._direction, self._manager,
+            self._state, self._sort, self._order, self._page_no,
             on_result=self._on_loaded,
             on_error=lambda message: self.notify(
                 f"Список поставщиков недоступен: {message}", ToastKind.ERROR),

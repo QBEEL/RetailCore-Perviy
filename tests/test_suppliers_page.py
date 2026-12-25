@@ -112,6 +112,24 @@ def _settle(application) -> None:
 
 # --- список ---------------------------------------------------------------------
 
+def test_reload_captures_search_before_starting_background_task(application, stub, monkeypatch):
+    from app.ui import suppliers_page as module
+
+    calls, _ = stub
+    page = _page(application)
+    tasks = []
+    monkeypatch.setattr(module, "run_task", lambda func, *args, **kwargs: tasks.append((func, args)))
+
+    page.search.blockSignals(True)
+    page.search.setText("Парфюм")
+    page.reload()
+    page.search.setText("Крем")
+
+    function, args = tasks.pop()
+    function(*args)
+    assert calls[-1]["search"] == "Парфюм"
+
+
 def test_список_показывает_закрепление_и_направление(application, stub):
     page = _page(application)
 

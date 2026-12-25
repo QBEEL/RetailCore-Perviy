@@ -8,9 +8,11 @@ import urllib.error
 from typing import Any, Callable
 
 import pytest
+from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
 from PySide6.QtWidgets import QApplication
 
 from app import __version__
+from app.core import appdata
 from app.core.payments import transport
 from app.core.settings import AppSettings
 from app.ui import main_window as main_window_mod
@@ -106,6 +108,8 @@ def test_fetch_api_version_rejects_invalid_payloads(
 
 def test_main_window_version_label_offline_and_async_callbacks(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    request: pytest.FixtureRequest,
 ) -> None:
     qapp = QApplication.instance() or QApplication([])
     scheduled: list[tuple[Callable[[], Any], Callable[[Any], None], Callable[[str], None] | None]] = []
@@ -114,6 +118,7 @@ def test_main_window_version_label_offline_and_async_callbacks(
         scheduled.append((fn, on_result, on_error))
 
     monkeypatch.setattr(main_window_mod, "run_task", fake_run_task)
+    monkeypatch.setattr(appdata, "data_dir", lambda: str(tmp_path))
     monkeypatch.setattr(transport.session, "base_url", "https://server-a.example.test")
     monkeypatch.setattr(transport.session, "token", "token-a")
 
@@ -122,6 +127,13 @@ def test_main_window_version_label_offline_and_async_callbacks(
         payment_server="https://server-a.example.test",
     )
     window = MainWindow(settings, offline=True)
+
+    def dispose_window():
+        assert QThreadPool.globalInstance().waitForDone(5000)
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+
+    request.addfinalizer(dispose_window)
     assert qapp is not None
 
     assert window._version_label is not None
@@ -163,4 +175,3 @@ def test_main_window_version_label_offline_and_async_callbacks(
     _fn2, on_done2, _on_error2 = scheduled[1]
     on_done2("")
     assert window._version_label.text() == f"версия {__version__} · API —"
-    window.close()

@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
 from PySide6.QtWidgets import QApplication
 
 from app.core import appdata
@@ -54,17 +55,29 @@ def closed(request):
     transport.session.clear()
 
 
-def _window(application) -> object:
+@pytest.fixture
+def make_window(application, profile):
     from app.ui.main_window import MainWindow
 
-    return MainWindow(AppSettings(update_check_auto=False), offline=True)
+    windows = []
+
+    def create():
+        window = MainWindow(AppSettings(update_check_auto=False), offline=True)
+        windows.append(window)
+        return window
+
+    yield create
+    assert QThreadPool.globalInstance().waitForDone(5000)
+    for window in windows:
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
 
 
 # --- меню ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("closed", [("marking",)], indirect=True)
-def test_закрытый_раздел_пропадает_из_меню(application, closed):
-    window = _window(application)
+def test_закрытый_раздел_пропадает_из_меню(make_window, closed):
+    window = make_window()
 
     assert window._nav_group.button(index_of("marking")).isHidden()
     # Соседние разделы трогать нельзя: закрыт один, а не всё подряд.
@@ -72,9 +85,9 @@ def test_закрытый_раздел_пропадает_из_меню(applicat
 
 
 @pytest.mark.parametrize("closed", [("marking",)], indirect=True)
-def test_сочетание_клавиш_не_открывает_закрытый_раздел(application, closed):
+def test_сочетание_клавиш_не_открывает_закрытый_раздел(make_window, closed):
     """Ctrl+M остаётся нажатым, но приводить теперь никуда не должен."""
-    window = _window(application)
+    window = make_window()
     was = window.pages.currentIndex()
 
     assert window.show_page(index_of("marking")) is False
@@ -82,16 +95,16 @@ def test_сочетание_клавиш_не_открывает_закрыты�
 
 
 @pytest.mark.parametrize("closed", [("match", "order", "price")], indirect=True)
-def test_закрытая_стартовая_страница_уступает_первой_открытой(application, closed):
+def test_закрытая_стартовая_страница_уступает_первой_открытой(make_window, closed):
     """Иначе запуск встречал бы человека пустым окном без единой кнопки."""
-    window = _window(application)
+    window = make_window()
 
     assert window.pages.currentIndex() == index_of("payments")
 
 
 @pytest.mark.parametrize("closed", [()], indirect=True)
-def test_без_ограничений_видно_всё(application, closed):
-    window = _window(application)
+def test_без_ограничений_видно_всё(make_window, closed):
+    window = make_window()
 
     hidden = [page.title for index, page in enumerate(PAGES)
               if page.managed and window._nav_group.button(index).isHidden()]
@@ -110,9 +123,9 @@ def test_настройки_и_администрирование_закрыть
 
 
 @pytest.mark.parametrize("closed", [("settings",)], indirect=True)
-def test_настройки_остаются_даже_если_их_закрыли(application, closed):
+def test_настройки_остаются_даже_если_их_закрыли(make_window, closed):
     """Права приходят с сервера строками — устаревший код не должен сработать."""
-    window = _window(application)
+    window = make_window()
 
     assert not window._nav_group.button(index_of("settings")).isHidden()
 
@@ -225,9 +238,9 @@ def _reports(window) -> dict[str, bool]:
 
 
 @pytest.mark.parametrize("closed", [("reports.receipts",)], indirect=True)
-def test_закрытый_отчёт_затемнён_а_не_спрятан(application, closed):
+def test_закрытый_отчёт_затемнён_а_не_спрятан(make_window, closed):
     """Отчёт, о котором рассказали коллеги, человек должен найти и понять, почему нельзя."""
-    window = _window(application)
+    window = make_window()
     page = window.reports_page
 
     assert _reports(window) == {"Отчёт поставщику": True,
@@ -245,27 +258,27 @@ def test_закрытый_отчёт_затемнён_а_не_спрятан(app
 @pytest.mark.parametrize(
     "closed", [("reports.supplier", "reports.ledger", "reports.receipts",
                 "reports.restock")], indirect=True)
-def test_раздел_с_закрытыми_отчётами_остаётся_в_меню(application, closed):
+def test_раздел_с_закрытыми_отчётами_остаётся_в_меню(make_window, closed):
     """Закрыть «Отчётность» из меню — это снять весь раздел, а не все четыре отчёта."""
-    window = _window(application)
+    window = make_window()
 
     assert not window._nav_group.button(index_of("reports")).isHidden()
     assert not any(_reports(window).values())
 
 
 @pytest.mark.parametrize("closed", [("reports.supplier",)], indirect=True)
-def test_открывается_первый_доступный_отчёт(application, closed):
-    window = _window(application)
+def test_открывается_первый_доступный_отчёт(make_window, closed):
+    window = make_window()
 
     assert window.reports_page.tabs.currentIndex() == 1
 
 
-def test_смена_входа_снимает_затемнение(application):
+def test_смена_входа_снимает_затемнение(make_window):
     """Страница строится до входа: права применяются заново при каждой смене."""
     transport.session.clear()
     transport.session.denied_pages = ("reports.receipts",)
     try:
-        window = _window(application)
+        window = make_window()
         assert _reports(window)["Аналитика по чекам"] is False
         transport.session.denied_pages = ()
         window._sync_page_access()
@@ -397,10 +410,10 @@ def test_анимация_и_при_автозагрузке(application, monkey
 
 # --- сворачивание меню ----------------------------------------------------------
 
-def test_меню_сворачивается_до_иконок_и_раскрывается(application, profile):
+def test_меню_сворачивается_до_иконок_и_раскрывается(make_window, profile):
     from app.ui.theme import Metrics
 
-    window = _window(application)
+    window = make_window()
     window.settings._path = str(profile / "settings.json")
     button = window._nav_group.button(index_of("match"))
     assert window._bar.width() == Metrics.SIDEBAR_WIDTH
