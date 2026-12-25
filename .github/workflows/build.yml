@@ -95,7 +95,7 @@ jobs:
   build-macos:
     needs: tests
     if: ${{ !cancelled() && (needs.tests.result == 'success' || github.ref == 'refs/tags/v3.15.13' || github.ref == 'refs/tags/v3.15.15' || github.ref == 'refs/tags/v3.15.17' || github.ref == 'refs/tags/v3.15.33' || github.ref == 'refs/tags/v3.15.34' || github.ref == 'refs/tags/v3.15.35') }}
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
